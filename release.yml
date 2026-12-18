@@ -1,0 +1,80 @@
+name: Release NexLoot
+
+# Startet NUR so (sonst nie):
+#  - Branch "release/<Version>" wird angelegt/gepusht (z. B. release/0.61.5), oder
+#  - Tag "<Version>" wird gepusht (z. B. 0.61.5).
+# Normale Commits auf main loesen keinen Upload aus.
+on:
+  push:
+    branches:
+      - 'release/**'
+    tags:
+      - '**'
+
+permissions:
+  contents: write   # damit der Tag nach dem Upload gespeichert werden kann
+
+concurrency:
+  group: release
+  cancel-in-progress: false
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    env:
+      CF_API_KEY: ${{ secrets.CF_API_KEY }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Version bestimmen
+        run: |
+          if [[ "$GITHUB_REF" == refs/heads/release/* ]]; then
+            v="${GITHUB_REF_NAME#release/}"
+          else
+            v="$GITHUB_REF_NAME"
+          fi
+          v="${v#v}"
+          echo "VERSION=$v" >> "$GITHUB_ENV"
+          echo "Version: $v"
+
+      - name: Pruefen (Version, keine privaten Daten)
+        run: |
+          set -e
+          toc=$(sed -n 's/^## Version: *//p' NexLoot.toc | tr -d '\r')
+          lua=$(sed -n 's/^VERSION *= *"\(.*\)".*/\1/p' NexLoot.lua | tr -d '\r')
+          echo "Release: $VERSION  TOC: $toc  NexLoot.lua: $lua"
+          [ "$VERSION" = "$toc" ] || { echo "::error::Version $VERSION passt nicht zu ## Version $toc"; exit 1; }
+          [ "$VERSION" = "$lua" ] || { echo "::error::Version $VERSION passt nicht zu VERSION $lua"; exit 1; }
+          grep -q '^## X-Curse-Project-ID: 1741453' NexLoot.toc || { echo "::error::X-Curse-Project-ID fehlt"; exit 1; }
+          if git ls-files | grep -qx 'WebData.lua'; then echo "::error::WebData.lua ist im Repo"; exit 1; fi
+          if git grep -nIE 'NEXLOOT1:|discord(app)?\.com/api/webhooks' -- . ':!.github'; then
+            echo "::error::Verbindungscode oder Discord-Webhook gefunden"; exit 1
+          fi
+          if [[ "$GITHUB_REF" == refs/heads/* ]] && git ls-remote --exit-code --tags origin "refs/tags/$VERSION" >/dev/null; then
+            echo "::error::Tag $VERSION gibt es schon - diese Version wurde bereits veroeffentlicht"; exit 1
+          fi
+
+      - name: Tag lokal setzen
+        if: startsWith(github.ref, 'refs/heads/')
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git tag -a "$VERSION" -m "NexLoot $VERSION"
+
+      - name: Packager holen (BigWigsMods/packager v2)
+        run: |
+          git clone -q --depth 1 --branch v2 https://github.com/BigWigsMods/packager.git "$RUNNER_TEMP/packager"
+          INPUT_PANDOC=false "$RUNNER_TEMP/packager/setup-packager.sh"
+
+      # Spielversion fest: WoW Forever 1.60.1 (wie bei CurseForge).
+      # Bei einem neuen Forever-Patch hier anpassen.
+      - name: Paketieren und zu CurseForge hochladen
+        run: |
+          GITHUB_EVENT_NAME=push GITHUB_REF="refs/tags/$VERSION" GITHUB_REF_NAME="$VERSION" \
+            "$RUNNER_TEMP/packager/release.sh" -g 1.60.1
+
+      - name: Tag im Repo speichern
+        if: startsWith(github.ref, 'refs/heads/')
+        run: git push origin "refs/tags/$VERSION"
