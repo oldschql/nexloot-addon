@@ -1,6 +1,12 @@
 NexLoot - Aenderungen
 =====================
 
+0.62.2
+  * Neu fuer Jaeger: Munitions-Knopf (im Raid; /nex munition). Linksklick wechselt zwischen Boss- und Trash-Munition,
+    Rechtsklick stellt ein, welche Sorte wofuer (Pfeile oder Kugeln, je nach Waffe). Beim Bereitschaftscheck blinkt er,
+    wenn noch Trash-Munition drin ist. Optional automatisch: beim Bereitschaftscheck Boss-Munition, nach dem Boss wieder
+    Trash-Munition (im Kampf wird nie gewechselt). Neu: Flinkfederpfeil und Flinkschlagschuss.
+
 0.62.1
   * Obsidian: Im Council-Fenster laeuft ueber das BiS-Abzeichen alle paar Sekunden ein heller Glanz (nur im Farbschema Obsidian).
   * Aufgeraeumt: ungenutzter Code entfernt (keine Aenderung im Verhalten).
