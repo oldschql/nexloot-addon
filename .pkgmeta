@@ -1,0 +1,12 @@
+package-as: NexLoot
+
+manual-changelog:
+  filename: CHANGELOG.txt
+  markup-type: plain
+
+ignore:
+  - WebData.lua
+  - README.md
+  - .github
+  - .vscode
+  - .gitignore
