@@ -1,0 +1,8 @@
+# Niemals ins Repo
+WebData.lua
+*.webhook
+.env
+# Pakete / Editor
+.release/
+*.zip
+.vscode/
