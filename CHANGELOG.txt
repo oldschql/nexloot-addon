@@ -1,6 +1,11 @@
 NexLoot - Aenderungen
 =====================
 
+0.62.0
+  * Neues Farbschema „Obsidian“ (Zahnrad -> Farbschema): sehr dunkles, leicht blaues Glas, blauer Akzent, die Fenster
+    haben einen feinen leuchtenden Rand, die Kopfzeile eine Akzentlinie. Die anderen Schemata bleiben waehlbar.
+    Groesser stellen wie bisher je Fenster: Strg + Mausrad oder die Ecke unten rechts ziehen.
+
 0.61.4
   * Council-Fenster: Wer beim Kill nicht dabei war, steht jetzt ganz oben in der Liste (ueber BiS), damit man es sofort sieht -
     „Passen“ mit der Notiz „war nicht dabei“ in Rot. (0.61.3: unten bei „Passen“.)

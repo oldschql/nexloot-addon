@@ -799,6 +799,7 @@ end)()
 end)()
 ;(function() -- 0.38: Farbschema "Modern" als Standard, Auto-Einladung
   L["Modern (Standard)"] = "Modern (default)"
+  L["Obsidian"] = "Obsidian"
   L["Nacht"] = "Night"
   L["NexLoot verteilt Änderungen"] = "NexLoot shares changes"
   L["Auto-Einladung"] = "Auto invite"

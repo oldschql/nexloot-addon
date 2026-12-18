@@ -28,6 +28,8 @@ NL.THEMES = {
   -- Akzent ein tieferes Blau. Gleicht Clients aus, in denen dunkle Farben heller erscheinen (Gamma/Helligkeit, HDR).
   { key = "modern", label = "Modern (Standard)", dark = 1.5, accent = { 0.09, 0.41, 0.93 } },
   -- 0.40: wie im Spiel - Marmor, goldener Dialograhmen, Tooltip-Raender, rote Blizzard-Knoepfe, goldene Ueberschriften
+  -- 0.62.0: Obsidian - sehr dunkles, leicht blaues Glas, blauer Akzent, leuchtender Fensterrand (glow), Akzentlinie im Kopf
+  { key = "obsidian", label = "Obsidian", dark = 1.7, hue = { 0.82, 0.90, 1.00 }, accent = { 0.29, 0.66, 1.00 }, glow = true },
   { key = "classic", label = "WoW Classic", classic = true, hue = { 1.00, 1.00, 1.00 }, accent = { 1.00, 0.82, 0.00 } },
   { key = "nacht", label = "Nacht", accent = { 0.20, 0.55, 0.95 } },
   { key = "gold", label = "Gold", hue = { 1.00, 0.78, 0.40 }, accent = { 0.80, 0.58, 0.12 } },
@@ -141,10 +143,60 @@ function NL.SkinFrame(f)
   end
   if f.cf then f.cf:SetShown(cl) end
   if f.cline then f.cline:SetShown(cl) end
+  NL.GlowFrame(f, k) -- 0.62.0: Obsidian
   if f.it then for _, x in pairs(f.it) do x:SetShown(cl) end end
   if k == "win" and f.SetClampRectInsets then -- (der goldene Rahmen bleibt auf dem Bildschirm)
     if cl then f:SetClampRectInsets(-11, 11, 11, -11) else f:SetClampRectInsets(0, 0, 0, 0) end
   end
+end
+-- 0.62.0: „Obsidian“ - Fenster: zwei feine Kanten in der Akzentfarbe aussen (Glow), Kopfzeile: Akzentlinie, die nach
+-- rechts auslaeuft. Andere Schemata: ausgeblendet. Faengt keine Klicks, liegt hinter dem Fenster.
+function NL.GlowFrame(f, k)
+  local t = NL.Theme()
+  local on = t.glow == true
+  local a = t.accent
+  if k == "win" then
+    if on and not f.gf then
+      f.gf = {}
+      for i, d in ipairs({ 1, 4 }) do
+        local e = CreateFrame("Frame", nil, f, "BackdropTemplate")
+        e:SetPoint("TOPLEFT", -d, d)
+        e:SetPoint("BOTTOMRIGHT", d, -d)
+        e:SetBackdrop({ edgeFile = WHITE, edgeSize = d })
+        e:SetFrameLevel(math.max(0, (f:GetFrameLevel() or 1) - 1))
+        e:EnableMouse(false)
+        f.gf[i] = e
+      end
+    end
+    if f.gf then
+      for i, e in ipairs(f.gf) do
+        e:SetShown(on)
+        if on then e:SetBackdropBorderColor(a[1], a[2], a[3], (i == 1) and 0.55 or 0.14) end
+      end
+    end
+    if on and f.SetBackdropBorderColor then f:SetBackdropBorderColor(a[1], a[2], a[3], 0.35) end
+  elseif k == "head" then
+    if on and not f.gl then
+      local l = f:CreateTexture(nil, "ARTWORK")
+      l:SetHeight(2)
+      l:SetPoint("BOTTOMLEFT", 0, 0)
+      l:SetPoint("BOTTOMRIGHT", 0, 0)
+      f.gl = l
+    end
+    if f.gl then
+      f.gl:SetShown(on)
+      if on then
+        f.gl:SetColorTexture(1, 1, 1, 1)
+        local ok = f.gl.SetGradient and CreateColor and pcall(f.gl.SetGradient, f.gl, "HORIZONTAL",
+          CreateColor(a[1], a[2], a[3], 0.9), CreateColor(a[1], a[2], a[3], 0))
+        if not ok then f.gl:SetColorTexture(a[1], a[2], a[3], 0.6) end
+      end
+    end
+  end
+end
+-- Fenster kurz einblenden (nur Obsidian)
+function NL.GlowShow(f)
+  if NL.Theme().glow and UIFrameFadeIn then pcall(UIFrameFadeIn, f, 0.15, 0, 1) end
 end
 -- Rolle setzen und das Zubehoer fuer "WoW Classic" anlegen (goldener Rahmen, goldene Linie, Rand des Eingabefelds)
 function NL.Role(f, k)
@@ -557,6 +609,7 @@ function Window(name, w, h, title)
   f.nlb = NL.C.line2
   f:SetSize(w, h)
   f:SetFrameStrata("DIALOG")
+  f:HookScript("OnShow", function(self) NL.GlowShow(self) end) -- 0.62.0
   f:SetMovable(true)
   f:EnableMouse(true)
   f:SetClampedToScreen(true)
