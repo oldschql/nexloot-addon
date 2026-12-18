@@ -110,10 +110,8 @@ function NL.MatchHist(h, filter)
   if filter == "" or strfind(strlower(h.name), filter, 1, true) then return true end
   for _, n in ipairs(type(h.p) == "table" and h.p or {}) do if strfind(strlower(n), filter, 1, true) then return true end end
   if h.why and (strfind(strlower(h.why), filter, 1, true) or strfind(strlower(NL.DT(h.why)), filter, 1, true)) then return true end
-  if not coin then
-    local iname = GetInfo(h.id)
-    if iname and strfind(strlower(iname), filter, 1, true) then return true end
-  end
+  local iname = GetInfo(h.id)
+  if iname and strfind(strlower(iname), filter, 1, true) then return true end
   return strfind(strlower(KeyLabel(h.key)), filter, 1, true) ~= nil or strfind(strlower(KeyText(h.key)), filter, 1, true) ~= nil
 end
 -- Historie-Zeile fuer Coin-Aenderungen, Verfall und geloeschte Spieler

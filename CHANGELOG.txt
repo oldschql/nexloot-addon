@@ -1,6 +1,10 @@
 NexLoot - Aenderungen
 =====================
 
+0.62.1
+  * Obsidian: Im Council-Fenster laeuft ueber das BiS-Abzeichen alle paar Sekunden ein heller Glanz (nur im Farbschema Obsidian).
+  * Aufgeraeumt: ungenutzter Code entfernt (keine Aenderung im Verhalten).
+
 0.62.0
   * Neues Farbschema „Obsidian“ (Zahnrad -> Farbschema): sehr dunkles, leicht blaues Glas, blauer Akzent, die Fenster
     haben einen feinen leuchtenden Rand, die Kopfzeile eine Akzentlinie. Die anderen Schemata bleiben waehlbar.

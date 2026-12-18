@@ -42,12 +42,6 @@ local function Mins(a)
   if m >= 60 then return format("%d:%02d h", math.floor(m / 60), m % 60) end
   return T("%d Min.", m)
 end
-local function Pct(v) return v and format("%d %%", v * 100 + 0.5) or "–" end
-local function PctColor(v)
-  if not v then return TXT.off end
-  if v < 0.7 then return COL.miss elseif v < 0.9 then return COL.low end
-  return COL.ok
-end
 
 -- Feld mit Symbol: ok gruen, low orange, miss rot mit x, unk ? (Waffe ohne NexLoot), opt = da, aber keine Pflicht
 local function Cell(parent, size)

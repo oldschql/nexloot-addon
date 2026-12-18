@@ -194,6 +194,48 @@ function NL.GlowFrame(f, k)
     end
   end
 end
+-- 0.62.1: Glanz - ein heller Streifen laeuft alle paar Sekunden ueber eine Flaeche (nur Obsidian; sonst aus)
+function NL.Shine(p, on)
+  on = on and NL.Theme().glow == true
+  if not on then
+    if p.nlsh then p.nlsh:Hide(); if p.nlsh.ag then p.nlsh.ag:Stop() end end
+    return
+  end
+  if not p.nlsh then
+    if p.SetClipsChildren then p:SetClipsChildren(true) end
+    local f = CreateFrame("Frame", nil, p)
+    f:SetSize(18, 40)
+    f:EnableMouse(false)
+    local a, b = f:CreateTexture(nil, "OVERLAY"), f:CreateTexture(nil, "OVERLAY")
+    for i, t in ipairs({ a, b }) do
+      t:SetColorTexture(1, 1, 1, 1)
+      if t.SetBlendMode then t:SetBlendMode("ADD") end
+      t:SetSize(9, 40)
+      t:SetPoint((i == 1) and "LEFT" or "RIGHT")
+      local lo, hi = CreateColor and CreateColor(1, 0.95, 0.75, 0), CreateColor and CreateColor(1, 0.95, 0.75, 0.55)
+      local ok = t.SetGradient and lo and pcall(t.SetGradient, t, "HORIZONTAL", (i == 1) and lo or hi, (i == 1) and hi or lo)
+      if not ok then t:SetColorTexture(1, 0.95, 0.75, 0.25) end
+    end
+    if f.SetRotation then pcall(f.SetRotation, f, 0) end
+    if f.CreateAnimationGroup then
+      local ok, ag = pcall(f.CreateAnimationGroup, f)
+      if ok and ag then
+        ag:SetLooping("REPEAT")
+        local m = ag:CreateAnimation("Translation")
+        m:SetDuration(0.9)
+        m:SetStartDelay(1.8)
+        f.ag, f.mv = ag, m
+      end
+    end
+    p.nlsh = f
+  end
+  local f, w = p.nlsh, (p:GetWidth() or 64)
+  f:ClearAllPoints()
+  f:SetPoint("CENTER", p, "LEFT", -12, 0)
+  if f.mv then f.mv:SetOffset(w + 24, 0) end
+  f:Show()
+  if f.ag and not f.ag:IsPlaying() then f.ag:Play() end
+end
 -- Fenster kurz einblenden (nur Obsidian)
 function NL.GlowShow(f)
   if NL.Theme().glow and UIFrameFadeIn then pcall(UIFrameFadeIn, f, 0.15, 0, 1) end

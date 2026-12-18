@@ -15,7 +15,7 @@
 --    (und die Spieler aus ALWAYS_ALLOWED, egal welcher Rang).
 --  * Ablauf: Bedarf melden (jeder sieht nur die Items) -> wenn alle geantwortet haben, oeffnet sich die Seite
 --    "Loot Council" -> der Council stimmt ab -> der Host teilt zu. Wollte niemand das Item, ist es gleich erledigt.
---  * Farbschema „Obsidian“ mit leuchtendem Fensterrand und Akzentlinie (0.62.0, Widgets.lua).
+--  * Farbschema „Obsidian“ mit leuchtendem Fensterrand und Akzentlinie (0.62.0, Widgets.lua), Glanz auf BiS (0.62.1, LootWindow.lua).
 --  * Council-Fenster: wer beim Kill nicht dabei war, steht ganz oben (0.61.4, LootWindow.lua; 0.61.3: unten).
 --  * Raid-Setup: Shift-Klick auf „Alle einladen“ laedt auch die Ersatzbank ein (0.61.3, RaidSetup.lua).
 --  * Aufgeraeumt (0.61.2, Widgets.lua u. a.): Knopf-Tooltips nur mit Titel, weniger Hinweistexte, Coins raus.
@@ -76,7 +76,7 @@ local pairs, ipairs, next, type, tostring, tonumber, select, unpack, math, strin
 
 ADDON = ...
 PREFIX = "NEXLOOT"
-VERSION = "0.62.0"
+VERSION = "0.62.1"
 ACK_GRACE = 4 -- Sekunden, die der Host nach dem Posten auf Rueckmeldungen wartet
 ME = UnitName("player") or "?" -- wird nach dem Login auf "Vorname Nachname" gesetzt
 UpdateME = nil

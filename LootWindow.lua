@@ -823,6 +823,7 @@ function Refresh()
       c.pill:SetBackdropBorderColor(0, 0, 0, 0)
     end
     c.pill:SetWidth(math.min(COLS.prio - COLS.resp - 4, (c.resp:GetStringWidth() or 60) + 14))
+    NL.Shine(c.pill, shown and e.r ~= nil and e.r.key == "BIS" and not e.away) -- 0.62.1: Glanz (nur Obsidian)
     -- Prio-Liste, Loot der letzten 4 Wochen, Anwesenheit (fuer alle sichtbar)
     local pr, has = nil, nil
     if NL.PrioOf then pr, has = NL.PrioOf(e.name, it.id) end

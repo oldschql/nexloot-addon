@@ -566,10 +566,6 @@ end
 -- 0.61.0: zweite Rolle je Boss (laut Rotation) und Hauptrolle (laut Setup)
 NL.ROLE_NAME = { T = "Tank", H = "Heiler", D = "Schaden" }
 function NL.RoleText(r) return T(NL.ROLE_NAME[r] or "?") end
-function NL.RotRoleAt(e, i, n)
-  local r = e and e.rot and e.rot.r and e.rot.r[i]
-  return r and r[n] or nil
-end
 function NL.SuMainRole(n)
   local s = NexLootDB and NexLootDB.setups
   local v = type(s) == "table" and type(s.people) == "table" and s.people[n]

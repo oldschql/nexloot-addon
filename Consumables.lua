@@ -2850,7 +2850,7 @@ function NL.ConsCmd(rest)
   if rest == "fragen" or rest == "ask" then return NL.ConsAsk() end
   local rq = rest:match("^raid%s*(.*)$") -- 0.56.15: als Raidleiter die Hinweise fuer alle aus/an
   if rq then
-    local db = NL.ConsDB()
+    NL.ConsDB() -- (legt die Einstellungen an, falls noch nicht da)
     if rq == "aus" or rq == "off" then NL.ConsQuietSet(true)
     elseif rq == "an" or rq == "on" then NL.ConsQuietSet(false) end
     return NL.ConsQuietSay()

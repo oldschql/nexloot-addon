@@ -750,7 +750,7 @@ function NL.RcWrap(text, maxw)
   return res
 end
 local function LayoutBar(rows)
-  local w, C = RC.w, NL.C
+  local w = RC.w
   for _, f in ipairs(RC.rows) do Off(f.btn); f:Hide() end
   for _, h in ipairs(RC.heads) do h.fs:Hide(); h.ln:Hide() end
   for _, x in ipairs({ w.who, w.sub, w.tl, w.tog, w.closeB }) do x:Hide() end

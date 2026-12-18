@@ -199,7 +199,6 @@ function NL.CanPauseVote(name)
   local u = UnitOf(name)
   return (u and UnitIsGroupLeader(u)) and true or false
 end
-function NL.VotePaused() return session.pauseLeft ~= nil end
 -- laeuft gerade eine Zeit, die man anhalten (oder weiterlaufen lassen) kann?
 function NL.VoteTimed() return (session.deadline ~= nil or session.pauseLeft ~= nil) and NL.VoteOpen() end
 -- on: true = anhalten, false = weiter, nil = umschalten
