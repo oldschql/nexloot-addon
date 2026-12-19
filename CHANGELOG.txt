@@ -1,6 +1,10 @@
 NexLoot - Änderungen
 =====================
 
+0.62.7
+  * Behoben: Das /nex-check-Fenster bemerkt jetzt auch, wenn ein Buff knapp wird oder ausläuft, während es offen ist
+    (z. B. „Satt“ unter 5 Minuten) – die Zeile erscheint dann von selbst. Bisher erst nach einer anderen Änderung.
+
 0.62.6
   * Munitions-Knopf: mit Strg + Mausrad größer oder kleiner stellen (50 % bis 200 %), NexLoot merkt sich die Größe.
 

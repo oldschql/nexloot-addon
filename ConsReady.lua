@@ -410,12 +410,21 @@ local function Build()
   w.closeB:SetScript("OnClick", function() w:Hide() end)
   w.header:HookScript("OnDragStop", SavePos)
   w:HookScript("OnHide", function() RC.endAt, RC.closeAt = nil, nil end)
-  local acc = 0
+  local acc, chk = 0, 0
   w:SetScript("OnUpdate", function(_, el)
     acc = acc + (el or 0)
     if acc < 0.2 then return end
+    chk = chk + acc
     acc = 0
     Timer()
+    -- 0.62.7: ein Buff wird knapp oder laeuft aus, ohne dass das Spiel etwas meldet (z. B. "Satt" unter 5 Min.): alle 10 s nachsehen
+    if chk >= 10 then
+      chk = 0
+      if not Combat() and RC.cur then
+        local ok, rows = pcall(NL.RcRows)
+        if ok and type(rows) == "table" and NL.RcSig(rows) ~= NL.RcSig(RC.cur) then NL.RcRefresh() end
+      end
+    end
   end)
   return w
 end
@@ -795,6 +804,12 @@ local function LayoutBar(rows)
   w:SetHeight(56 + ICON + 4 + lines * 12 + 14) -- (Namen bis zu drei Zeilen; 0.57.1: unten weniger Rand, vorher 158 / 170)
 end
 -- neu aufbauen (nur ausserhalb des Kampfs); place = an den gespeicherten Platz
+-- 0.62.7: Kurzform der Zeilen (Platz, Zustand, Minuten) - aendert sie sich, wird neu aufgebaut
+function NL.RcSig(rows)
+  local o = {}
+  for _, r in ipairs(rows or {}) do o[#o + 1] = tostring(r.s and r.s.k) .. tostring(r.i) .. ":" .. tostring(r.st) .. ":" .. tostring(r.min) .. ":" .. tostring(r.id) end
+  return table.concat(o, ",")
+end
 function NL.RcRefresh(place)
   local w = RC.w
   if not w or Combat() then return end
