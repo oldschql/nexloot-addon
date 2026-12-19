@@ -126,7 +126,22 @@ local function Shown()
   local db = DB()
   if not db or db.hide then return false end
   if not Hunter() then return false end
+  if B and B.docked then return true end
   return db.always or (IsInRaid and IsInRaid()) or false
+end
+-- (0.62.3) am Bereitschaftscheck-Fenster (/nex check): Knopf rechts daneben, solange es offen ist
+local function Place(b)
+  b:ClearAllPoints()
+  if b.docked and NL.rc and NL.rc.w then
+    b:SetPoint("TOPLEFT", NL.rc.w, "TOPRIGHT", 10, -34)
+    return
+  end
+  local d = DB()
+  if d and type(d.pos) == "table" and d.pos[1] then
+    b:SetPoint("TOPLEFT", UIParent, "BOTTOMLEFT", d.pos[1], d.pos[2])
+  else
+    b:SetPoint("CENTER", UIParent, "CENTER", 0, -180)
+  end
 end
 local function Tip(self)
   GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
@@ -191,7 +206,7 @@ local function Build()
   b.count = b:CreateFontString(nil, "OVERLAY", "NumberFontNormal")
   b.count:SetPoint("BOTTOMRIGHT", -2, 2)
   if b.SetBackdrop then b:SetBackdrop({ edgeFile = "Interface\\Buttons\\WHITE8x8", edgeSize = 2 }) end
-  b:SetScript("OnDragStart", function(self) if not Combat() then self:StartMoving() end end)
+  b:SetScript("OnDragStart", function(self) if not Combat() and not self.docked then self:StartMoving() end end)
   b:SetScript("OnDragStop", function(self)
     self:StopMovingOrSizing()
     local d = DB()
@@ -209,13 +224,8 @@ local function Build()
     local a = 0.55 + 0.45 * math.abs(math.sin(t * 4))
     if self.SetBackdropBorderColor then self:SetBackdropBorderColor(1, 0.82, 0.2, a) end
   end)
-  local d = DB()
-  if d and type(d.pos) == "table" and d.pos[1] then
-    b:SetPoint("TOPLEFT", UIParent, "BOTTOMLEFT", d.pos[1], d.pos[2])
-  else
-    b:SetPoint("CENTER", UIParent, "CENTER", 0, -180)
-  end
   B = b
+  Place(b)
   NL.ammoBtn = b
   return b
 end
@@ -246,6 +256,29 @@ function NL.AmmoRefresh()
     return false
   end
   return true
+end
+function NL.AmmoDock(on)
+  if not Hunter() then return end
+  local db = DB()
+  if not db or db.hide then return end
+  if on and not (NL.rc and NL.rc.w and NL.rc.w:IsShown()) then return end
+  if Combat() then return end
+  local b = Build()
+  if on and not b.dockHook and NL.rc.w.HookScript then
+    b.dockHook = true
+    NL.rc.w:HookScript("OnHide", function() NL.AmmoDock(false) end)
+  end
+  b.docked = on and true or nil
+  Place(b)
+  NL.AmmoRefresh()
+end
+if NL.RcOpen then
+  local orig = NL.RcOpen
+  NL.RcOpen = function(...)
+    local r = orig(...)
+    if r then NL.AmmoDock(true) end
+    return r
+  end
 end
 -- Bereitschaftscheck: Boss-Munition? (automatisch: wechseln, sonst blinken)
 function NL.AmmoOnReadyCheck()
