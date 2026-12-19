@@ -5,7 +5,6 @@ manual-changelog:
   markup-type: plain
 
 ignore:
-  - WebData.lua
   - README.md
   - .github
   - .vscode
