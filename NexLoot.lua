@@ -77,7 +77,7 @@ local pairs, ipairs, next, type, tostring, tonumber, select, unpack, math, strin
 
 ADDON = ...
 PREFIX = "NEXLOOT"
-VERSION = "0.62.4"
+VERSION = "0.62.5"
 ACK_GRACE = 4 -- Sekunden, die der Host nach dem Posten auf Rueckmeldungen wartet
 ME = UnitName("player") or "?" -- wird nach dem Login auf "Vorname Nachname" gesetzt
 UpdateME = nil

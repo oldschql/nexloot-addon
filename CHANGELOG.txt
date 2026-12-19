@@ -1,6 +1,9 @@
 NexLoot - Änderungen
 =====================
 
+0.62.5
+  * Behoben: Lua-Warnung „Error loading NexLoot/WebData.lua“ – die (leere) WebData.lua ist jetzt wirklich im Paket.
+
 0.62.4
   * Munitions-Knopf: steht jetzt auch rechts neben dem Bereitschaftscheck-Fenster (/nex check und beim Bereitschaftscheck),
     solange es offen ist – auch außerhalb vom Raid.
