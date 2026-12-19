@@ -153,6 +153,7 @@ local function Tip(self)
   local db = DB()
   GameTooltip:AddLine(T("Automatisch: %s", (db and db.auto) and T("an") or T("aus")), 0.7, 0.75, 0.85)
   GameTooltip:AddLine(T("Linksklick: wechseln · Rechtsklick: einstellen"), 0.6, 0.6, 0.6)
+  GameTooltip:AddLine(T("Strg + Mausrad: Größe · ziehen: verschieben"), 0.6, 0.6, 0.6)
   GameTooltip:Show()
 end
 local function Menu(anchor)
@@ -215,6 +216,18 @@ local function Build()
   b:SetScript("OnClick", function(self, btn)
     if btn == "RightButton" then Menu(self) else self.blink = nil; NL.AmmoToggle() end
   end)
+  -- (0.62.6) Strg + Mausrad: groesser/kleiner (50 % bis 200 %), wird gemerkt
+  if b.EnableMouseWheel then b:EnableMouseWheel(true) end
+  b:SetScript("OnMouseWheel", function(self, delta)
+    if not (IsControlKeyDown and IsControlKeyDown()) or Combat() then return end
+    local d = DB()
+    if not d then return end
+    local sc = math.floor(((tonumber(d.scale) or 1) + (delta > 0 and 0.1 or -0.1)) * 10 + 0.5) / 10
+    sc = math.max(0.5, math.min(2, sc))
+    d.scale = (sc ~= 1) and sc or nil
+    self:SetScale(sc)
+    if not self.docked then Place(self) end
+  end)
   b:SetScript("OnEnter", Tip)
   b:SetScript("OnLeave", function() GameTooltip:Hide() end)
   local t = 0
@@ -225,6 +238,7 @@ local function Build()
     if self.SetBackdropBorderColor then self:SetBackdropBorderColor(1, 0.82, 0.2, a) end
   end)
   B = b
+  do local d = DB(); b:SetScale(tonumber(d and d.scale) or 1) end
   Place(b)
   NL.ammoBtn = b
   return b

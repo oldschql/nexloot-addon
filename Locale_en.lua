@@ -799,6 +799,7 @@ end)()
 end)()
 ;(function() -- 0.38: Farbschema "Modern" als Standard, Auto-Einladung
   L["Modern (Standard)"] = "Modern (default)"
+  L["Strg + Mausrad: Größe · ziehen: verschieben"] = "Ctrl + mouse wheel: size · drag: move"
   L["Munition: Fehler beim Anzeigen des Knopfs - bitte an den Gildenleiter: %s"] = "Ammo: error showing the button - please tell your guild master: %s"
   L["Munition: Knopf eingeblendet (Bildschirmmitte, verschiebbar). Linksklick wechselt Boss/Trash, Rechtsklick stellt ein. Noch einmal /nex munition blendet ihn aus."] = "Ammo: button shown (screen centre, movable). Left-click switches boss/trash, right-click for settings. /nex ammo again hides it."
   L["Munition: Knopf konnte nicht angezeigt werden (im Kampf? dann gleich danach noch einmal)."] = "Ammo: the button could not be shown (in combat? then try again right after)."

@@ -1,6 +1,9 @@
 NexLoot - Änderungen
 =====================
 
+0.62.6
+  * Munitions-Knopf: mit Strg + Mausrad größer oder kleiner stellen (50 % bis 200 %), NexLoot merkt sich die Größe.
+
 0.62.5
   * Behoben: Lua-Warnung „Error loading NexLoot/WebData.lua“ – die (leere) WebData.lua ist jetzt wirklich im Paket.
 
