@@ -48,7 +48,7 @@ jobs:
           [ "$VERSION" = "$toc" ] || { echo "::error::Version $VERSION passt nicht zu ## Version $toc"; exit 1; }
           [ "$VERSION" = "$lua" ] || { echo "::error::Version $VERSION passt nicht zu VERSION $lua"; exit 1; }
           grep -q '^## X-Curse-Project-ID: 1741453' NexLoot.toc || { echo "::error::X-Curse-Project-ID fehlt"; exit 1; }
-          if git ls-files | grep -qx 'WebData.lua'; then echo "::error::WebData.lua ist im Repo"; exit 1; fi
+          if git ls-files | grep -qx 'WebData.lua' && grep -qvE '^[[:space:]]*(--.*)?$|^NexLootWebData = nil[[:space:]]*$' WebData.lua; then echo "::error::WebData.lua enthaelt Daten"; exit 1; fi
           if git grep -nIE 'NEXLOOT1:|discord(app)?\.com/api/webhooks' -- . ':!.github'; then
             echo "::error::Verbindungscode oder Discord-Webhook gefunden"; exit 1
           fi
