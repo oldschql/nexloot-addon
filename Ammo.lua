@@ -59,8 +59,11 @@ function NL.AmmoCount(id)
   local n = GetItemCount and GetItemCount(id) or 0
   return tonumber(n) or 0
 end
+local AMMO_SLOT = (type(INVSLOT_AMMO) == "number") and INVSLOT_AMMO or 0
 function NL.AmmoNow()
-  return GetInventoryItemID and GetInventoryItemID("player", 0) or nil
+  if not GetInventoryItemID then return nil end
+  local ok, id = pcall(GetInventoryItemID, "player", AMMO_SLOT)
+  return ok and id or nil
 end
 local function Name(id)
   local n = id and GetItemInfo and GetItemInfo(id)
@@ -216,7 +219,7 @@ local function Build()
   NL.ammoBtn = b
   return b
 end
-function NL.AmmoRefresh()
+local function Refresh()
   if not Shown() then if B then B:Hide() end return end
   if Combat() and not (B and B:IsShown()) then return end -- (im Kampf nichts Neues aufbauen)
   local b = Build()
@@ -226,11 +229,23 @@ function NL.AmmoRefresh()
   b.icon:SetDesaturated(now == nil)
   local isBoss = now ~= nil and now == boss
   b.role:SetText(now and (isBoss and T("Boss") or T("Trash")) or T("leer"))
-  b.count:SetText(now and (GetInventoryItemCount and GetInventoryItemCount("player", 0)) or "")
+  local okc, cnt = pcall(function() return GetInventoryItemCount and GetInventoryItemCount("player", AMMO_SLOT) end)
+  b.count:SetText((now and okc and cnt) and tostring(cnt) or "")
   if not b.blink and b.SetBackdropBorderColor then
     if isBoss then b:SetBackdropBorderColor(1, 0.82, 0.2, 1) else b:SetBackdropBorderColor(0.45, 0.5, 0.6, 1) end
   end
   b:Show()
+end
+-- (0.62.3) Fehler beim Aufbau nicht verschlucken: einmal im Chat melden, damit man sieht, was im Spiel klemmt
+local lastErr
+function NL.AmmoRefresh()
+  local ok, err = pcall(Refresh)
+  if not ok then
+    err = tostring(err)
+    if err ~= lastErr then lastErr = err; say(T("Munition: Fehler beim Anzeigen des Knopfs - bitte an den Gildenleiter: %s", err)) end
+    return false
+  end
+  return true
 end
 -- Bereitschaftscheck: Boss-Munition? (automatisch: wechseln, sonst blinken)
 function NL.AmmoOnReadyCheck()
@@ -299,8 +314,21 @@ NL.SLASH["munition"] = function(rest)
   elseif rest == "boss" then NL.AmmoSwitch("boss")
   elseif rest == "trash" then NL.AmmoSwitch("trash")
   else
+    if db.always and not db.hide and B and B:IsShown() then -- (0.62.3) zweites Mal: wieder aus
+      db.always = nil; db.hide = true
+      NL.AmmoRefresh()
+      say(T("Munition: Knopf ausgeblendet - /nex munition holt ihn zurück."))
+      return
+    end
     db.hide = nil; db.always = true
-    say(T("Munition: Knopf eingeblendet. Linksklick wechselt Boss/Trash, Rechtsklick stellt ein (auch automatisch)."))
+    if NL.AmmoRefresh() then
+      if B and B:IsShown() then
+        say(T("Munition: Knopf eingeblendet (Bildschirmmitte, verschiebbar). Linksklick wechselt Boss/Trash, Rechtsklick stellt ein. Noch einmal /nex munition blendet ihn aus."))
+      else
+        say(T("Munition: Knopf konnte nicht angezeigt werden (im Kampf? dann gleich danach noch einmal)."))
+      end
+    end
+    return
   end
   NL.AmmoRefresh()
 end

@@ -1,6 +1,10 @@
 NexLoot - Änderungen
 =====================
 
+0.62.3
+  * Munitions-Knopf: /nex munition schaltet jetzt um – einmal ein, noch einmal aus. Klappt das Anzeigen im Spiel nicht,
+    steht der Grund im Chat (statt dass nur der Hinweis kommt).
+
 0.62.2
   * Neu für Jäger: Munitions-Knopf (im Raid; /nex munition). Linksklick wechselt zwischen Boss- und Trash-Munition,
     Rechtsklick stellt ein, welche Sorte wofür (Pfeile oder Kugeln, je nach Waffe). Beim Bereitschaftscheck blinkt er,
