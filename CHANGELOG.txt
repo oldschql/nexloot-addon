@@ -1,6 +1,10 @@
 NexLoot - Änderungen
 =====================
 
+0.62.8
+  * Die Ansage im Raid nennt nur noch die Art (z. B. BiS oder Upgrade), ohne „Council“/„Plündermeister“ und ohne Stimmen.
+    Council-Fenster, Historie und Webapp zeigen die Stimmen weiterhin.
+
 0.62.7
   * Behoben: Das /nex-check-Fenster bemerkt jetzt auch, wenn ein Buff knapp wird oder ausläuft, während es offen ist
     (z. B. „Satt“ unter 5 Minuten) – die Zeile erscheint dann von selbst. Bisher erst nach einer anderen Änderung.

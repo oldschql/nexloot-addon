@@ -393,7 +393,7 @@ function NL.HostAssign(idx, name, mode)
   local _, link = GetInfo(it.id)
   link = link or ("item:" .. it.id)
   RememberItem(it.id)
-  Announce(strsub(format("[NexLoot] %s -> %s (%s)", link, name, NL.PlanShort(p)), 1, 250))
+  Announce(strsub(format("[NexLoot] %s -> %s (%s)", link, name, T(p.label)), 1, 250)) -- 0.62.8: im Raid nur BiS / Upgrade usw., ohne Council und Stimmen
   local now = time()
   Commit({ NL.HistOp(now, name, it.id, 0, p.key, session.sid, (p.council ~= "") and p.council or nil) })
   it.award = { name = name, lost = 0, t = now }
