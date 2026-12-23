@@ -176,6 +176,11 @@ end
 -- (req = false). sec: "miss" (es gibt ein Item zum Klicken), "low", "none" (fehlt, geht gerade nicht). Reihenfolge: erst die
 -- Pflicht, dann optional; je: fehlt, laeuft bald ab, geht nicht - sonst wie die Liste.
 local ORDER = { miss = 1, low = 2, none = 3 }
+-- 0.62.9: fehlt etwas Pflicht ganz (nicht nur "läuft bald ab")?
+function NL.RcReqMiss(rows)
+  for _, r in ipairs(rows or {}) do if r.req and r.st == "miss" then return true end end
+  return false
+end
 function NL.RcRows()
   local res = NL.ConsEval(ME)
   local act = (res.st and res.st.act) or {}
@@ -833,7 +838,8 @@ function NL.RcRefresh(place)
     end
   else
     RC.closeAt = nil
-    if RC.rcDone and act == 0 and not RC.manual and w:IsShown() then w:Hide() end -- (Bereitschaftscheck vorbei, nichts zu klicken)
+    -- (Bereitschaftscheck vorbei, nichts zu klicken - 0.62.9: aber nicht, solange etwas Pflicht ganz fehlt: sonst sah man es nie)
+    if RC.rcDone and act == 0 and not RC.manual and not NL.RcReqMiss(rows) and w:IsShown() then w:Hide() end
   end
   return rows
 end
@@ -882,7 +888,8 @@ do -- Taschen, Buffs, Waffe aendern sich: neu aufbauen; Kampf beginnt: zu (kurz 
     if e == "PLAYER_REGEN_DISABLED" then w:Hide() return end
     if e == "READY_CHECK_CONFIRM" then -- 0.56.12: du hast "Bereit" geklickt - zu, auch wenn noch etwas fehlt
       local unit, ready = Plain(a1), Plain(a2)
-      if RC.fromRc and not RC.mine and ready == true and unit and UnitIsUnit and UnitIsUnit(unit, "player") and not Combat() then
+      -- 0.62.9: fehlt noch etwas Pflicht ganz (z. B. Waffenöl), bleibt es offen - "Bereit" wird oft sofort geklickt
+      if RC.fromRc and not RC.mine and ready == true and unit and UnitIsUnit and UnitIsUnit(unit, "player") and not Combat() and not NL.RcReqMiss(RC.cur) then
         RC.fromRc = false
         w:Hide()
       end

@@ -1,6 +1,10 @@
 NexLoot - Änderungen
 =====================
 
+0.62.10
+  * Bereitschaftscheck: Fehlt etwas Pflicht ganz (z. B. Waffenöl), bleibt das Fenster offen, auch nach „Bereit“ und wenn nichts
+    davon in der Tasche ist. Bisher ging es dann sofort zu und man sah nur eine Chatzeile. Zu mit X oder beim Pull.
+
 0.62.9
   * Behoben: Essen fehlte manchmal nie in der Liste, auch ohne Buff-Food. NexLoot hatte beim Essen einen fremden Buff
     (z. B. Seelenstärke, die gerade kam) als „Essen“ gelernt. Jetzt lernt es nur noch eigene Buffs; die alten gelernten werden einmal vergessen.
