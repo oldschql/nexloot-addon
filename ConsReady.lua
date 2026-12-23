@@ -909,3 +909,5 @@ end
 NL.SLASH = NL.SLASH or {}
 NL.SLASH["check"] = function() NL.RcOpen(nil, true) end
 NL.SLASH["bereit"] = NL.SLASH["check"]
+NL.SLASH["essen"] = function() say(NL.ConsFoodWhy()) end -- 0.62.9: welcher Buff als Essen zaehlt
+NL.SLASH["food"] = NL.SLASH["essen"]

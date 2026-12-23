@@ -1,6 +1,11 @@
 NexLoot - Änderungen
 =====================
 
+0.62.9
+  * Behoben: Essen fehlte manchmal nie in der Liste, auch ohne Buff-Food. NexLoot hatte beim Essen einen fremden Buff
+    (z. B. Seelenstärke, die gerade kam) als „Essen“ gelernt. Jetzt lernt es nur noch eigene Buffs; die alten gelernten werden einmal vergessen.
+  * Neu: /nex essen zeigt, welcher Buff gerade als Essen zählt.
+
 0.62.8
   * Die Ansage im Raid nennt nur noch die Art (z. B. BiS oder Upgrade), ohne „Council“/„Plündermeister“ und ohne Stimmen.
     Council-Fenster, Historie und Webapp zeigen die Stimmen weiterhin.

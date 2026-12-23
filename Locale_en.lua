@@ -1798,3 +1798,13 @@ ns.L_EN_RULES = {
   { "Plündermeister", "master looter" }, -- 0.50: Council-Ergebnis
   { "nachträglich", "afterwards" },
 }
+;(function() -- 0.62.9
+  L["Als Essen zählt: %s (%d)%s – %s."] = "Counts as food: %s (%d)%s – %s."
+  L[", noch %d Min."] = ", %d min left"
+  L["beim Essen gelernt"] = "learned while eating"
+  L["heißt „Satt“"] = "named “Well Fed”"
+  L["Essen-Buff"] = "food buff"
+  L["Kein Essen-Buff erkannt – Essen fehlt."] = "No food buff found – food is missing."
+  L["(%d gelernte Essen-Buffs)"] = "(%d learned food buffs)"
+  L["/nex essen                    - welcher Buff gerade als Essen zählt"] = "/nex food                     - which buff currently counts as food"
+end)()

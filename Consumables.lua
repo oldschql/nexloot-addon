@@ -165,6 +165,7 @@ function NL.ConsDB()
   if type(c.req) ~= "table" then c.req = {} end
   if type(c.sess) ~= "table" then c.sess = {} end
   if type(c.learn) ~= "table" then c.learn = {} end
+  if not c.v629 then c.v629 = true; c.learn = {} end -- 0.62.9: falsch gelernte Essen-Buffs (fremde Buffs) einmal vergessen
   if type(c.stock) ~= "table" then c.stock = {} end -- 0.56.2
   if type(c.warn) ~= "number" or c.warn < 0 or c.warn > 60 then c.warn = 5 end
   if not c.v563 then -- 0.56.3: Rollen aus den Elixier-Plaetzen gespeicherter Listen in eigene Plaetze
@@ -989,13 +990,13 @@ local function AuraAt(unit, i)
     if not ok then return false end
     if a == nil then return nil end
     if type(a) ~= "table" then return false end
-    return a.name, a.spellId, a.expirationTime
+    return a.name, a.spellId, a.expirationTime, a.sourceUnit -- (0.62.9: Quelle - fuers Lernen des Essen-Buffs)
   end
   local f = UnitAura or UnitBuff
   if not f then return false end
-  local ok, name, _, _, _, _, exp, _, _, _, sid = pcall(f, unit, i, "HELPFUL")
+  local ok, name, _, _, _, _, exp, src, _, _, sid = pcall(f, unit, i, "HELPFUL")
   if not ok then return false end
-  return name, sid, exp
+  return name, sid, exp, src
 end
 local function WellFed()
   if NL.consWF then return NL.consWF end
@@ -2576,6 +2577,25 @@ local function AuraIds()
   end
   return t
 end
+-- 0.62.9: /nex essen - welcher Buff gerade als Essen zaehlt
+function NL.ConsFoodWhy()
+  local wf, db, now = WellFed(), NL.ConsDB(), GetTime()
+  local learn = (db and db.learn) or {}
+  for i = 1, 40 do
+    local name, sid, exp = AuraAt("player", i)
+    if not name then break end
+    sid, name, exp = Plain(sid), Plain(name), Plain(exp)
+    if sid then
+      local how = (NL.CONS_FOODAURA[sid] and "bekannt") or (type(name) == "string" and wf[name] and "Name") or (learn[sid] and "gelernt") or nil
+      if how then
+        local m = (type(exp) == "number" and exp > 0) and math.max(0, math.ceil((exp - now) / 60)) or nil
+        return T("Als Essen zählt: %s (%d)%s – %s.", tostring(name), sid, m and T(", noch %d Min.", m) or "", T(how == "gelernt" and "beim Essen gelernt" or how == "Name" and "heißt „Satt“" or "Essen-Buff"))
+      end
+    end
+  end
+  local n = 0 for _ in pairs(learn) do n = n + 1 end
+  return T("Kein Essen-Buff erkannt – Essen fehlt.") .. (n > 0 and (" " .. T("(%d gelernte Essen-Buffs)", n)) or "")
+end
 function NL.ConsOnCast(spell)
   spell = Plain(spell)
   local id = spell and NL.CONS_EAT[spell]
@@ -2588,10 +2608,12 @@ function NL.ConsLearnCheck()
   if GetTime() - e.at > 40 then NL.consEat = nil return end
   local now = GetTime()
   for i = 1, 40 do
-    local name, sid, exp = AuraAt("player", i)
+    local name, sid, exp, src = AuraAt("player", i)
     if not name then break end
-    sid, exp = Plain(sid), Plain(exp)
-    if sid and not e.before[sid] and not NL.CONS_AURA[sid] and sid ~= NL.CONS[e.id].b and type(exp) == "number" and exp - now >= 240 then
+    sid, exp, src = Plain(sid), Plain(exp), Plain(src)
+    -- 0.62.9: nur ein Buff von dir selbst - sonst wurde z. B. Seelenstärke eines Priesters, die beim Essen kam, als "Essen" gelernt
+    -- (danach zaehlte jedes Mal mit diesem Buff das Essen als da)
+    if sid and src == "player" and not e.before[sid] and not NL.CONS_AURA[sid] and sid ~= NL.CONS[e.id].b and type(exp) == "number" and exp - now >= 240 then
       local db = NL.ConsDB()
       if db then db.learn[sid] = e.id end
       NL.consEat = nil
