@@ -77,7 +77,7 @@ local pairs, ipairs, next, type, tostring, tonumber, select, unpack, math, strin
 
 ADDON = ...
 PREFIX = "NEXLOOT"
-VERSION = "0.62.10"
+VERSION = "0.63.0"
 ACK_GRACE = 4 -- Sekunden, die der Host nach dem Posten auf Rueckmeldungen wartet
 ME = UnitName("player") or "?" -- wird nach dem Login auf "Vorname Nachname" gesetzt
 UpdateME = nil
@@ -278,7 +278,10 @@ UpdateME = function()
   local k = PlayerKey()
   if k then ME = k end
 end
-function say(text) print("|cff66ccffNexLoot:|r " .. T(text)) end
+function say(text)
+  if NL.quiet then return end -- (0.62.11: eine Nachricht wird nur noch einmal angewendet, siehe NL.SnapEnd)
+  print("|cff66ccffNexLoot:|r " .. T(text))
+end
 
 -- Item-Namen merken (nur lokal; die Companion-App braucht sie fuer Webapp und Discord-Posts)
 function RememberItem(id)
@@ -343,8 +346,9 @@ function ApplyOp(op)
   elseif t[1] == "MV" then -- 0.50: Reroll - alter Charakter zaehlt fuer den neuen
     NL.ApplyMoveOp(t)
   elseif t[1] == "R" and tonumber(t[2]) then
-    local i = tonumber(t[2])
-    if db.history[i] then table.remove(db.history, i) end
+    local i = NL.HistFind(tonumber(t[2]), tonumber(t[3]), t[4], tonumber(t[5])) -- 0.62.11: genau der gemeinte Eintrag
+    if tonumber(t[3]) then NL.histGone[t[3] .. "," .. tostring(t[4]) .. "," .. tostring(t[5])] = true end
+    if i then NL.histGone[NL.HistKey(db.history[i])] = true; table.remove(db.history, i) end
   elseif t[1] == "W" and tonumber(t[2]) then
     db.lastDecay = math.max(db.lastDecay or 0, tonumber(t[2])) -- nie zurueck (sonst kaeme der Verfall ein zweites Mal)
   end
@@ -403,6 +407,7 @@ function Pump()
       if m.build then -- 0.60.1: Text erst jetzt bauen (z. B. „seit dem Pull“ stimmt dann auch nach einer Wartezeit)
         local ok, s = pcall(m.build)
         if ok and type(s) == "string" and #s <= 255 then m.msg = s end
+        if ok and s == false then table.remove(q, 1) return end -- 0.62.11: ueberholt (z. B. Stand einer beendeten Session) - weglassen
       end
       local res = C_ChatInfo.SendAddonMessage(PREFIX, m.msg, m.ch or group)
       -- 0.60.1: Sperre im Bosskampf (AddOnMessageLockdown) zaehlt nicht als Versuch - abwarten (hoechstens 15 Minuten) statt die
@@ -466,9 +471,29 @@ end
 
 -- 0.56.6: Chat senden. WoW Forever hat dafuer C_ChatInfo.SendChatMessage - SendChatMessage gibt es dort nur, wenn im Spiel
 -- "loadDeprecationFallbacks" an ist (sonst gab es beim Klick einen Fehler). true = abgeschickt
-function NL.ChatSend(msg, chatType, lang, target)
+-- 0.62.11: Im Bosskampf laesst WoW Forever Addons nicht in den Chat schreiben (C_ChatInfo.InChatMessagingLockdown) - die Nachricht (Loot-Ansage,
+-- Fluestern wegen der Handelszeit ...) geht dann raus, sobald es wieder geht (hoechstens 15 Minuten spaeter)
+function NL.ChatLocked()
+  local f = C_ChatInfo and C_ChatInfo.InChatMessagingLockdown
+  if not f then return false end
+  local ok, v = pcall(f)
+  return ok and Plain(v) and true or false
+end
+NL.chatQ = {}
+function NL.ChatFlush()
+  if NL.ChatLocked() then C_Timer.After(3, NL.ChatFlush) return end
+  local m = table.remove(NL.chatQ, 1)
+  if m and GetTime() - m.at < 900 and (m[2] == "WHISPER" or m[2] == "GUILD" or GroupChannel()) then NL.ChatSend(m[1], m[2], m[3], m[4], true) end
+  if #NL.chatQ > 0 then C_Timer.After(0.6, NL.ChatFlush) else NL.chatWait = nil end
+end
+function NL.ChatSend(msg, chatType, lang, target, now)
   local send = (C_ChatInfo and C_ChatInfo.SendChatMessage) or SendChatMessage
   if not send then return false end
+  if not now and (NL.chatWait or NL.ChatLocked()) then
+    if #NL.chatQ < 40 then NL.chatQ[#NL.chatQ + 1] = { msg, chatType, lang, target, at = GetTime() } end
+    if not NL.chatWait then NL.chatWait = true; C_Timer.After(3, NL.ChatFlush) end
+    return true
+  end
   send(msg, chatType, lang, target)
   return true
 end
@@ -648,6 +673,102 @@ function ResolveName(input)
   return (n:gsub("(%S)(%S*)", function(a, b) return a:upper() .. b:lower() end))
 end
 
+---------------------------------------------------------------
+-- 0.62.11: Zwei tragen gleichzeitig etwas ein (z. B. der Host teilt zu, ein Offizier ausserhalb des Raids meldet einen Beitritt): beide
+-- Aenderungen haben dieselbe Nummer (rev). Bisher galt bei jedem nur die, die zuerst ankam - in einem Teil der Datenbanken fehlte dann ein
+-- Item. Jetzt merkt sich NexLoot die letzten Aenderungen mit Text und ergaenzt, was fehlt (MergeD). Jede Aenderung kommt ueber die Gruppe
+-- und die Gilde - derselbe Text ist nur die zweite Kopie.
+-- Geloescht wird mit "R,<Nr.>,<Zeit>,<Name>,<Item>": die Nummer allein (aeltere Versionen) traf nach so etwas den falschen Eintrag.
+---------------------------------------------------------------
+NL.dlog, NL.dAlt, NL.histGone = {}, {}, {}
+function NL.HistKey(h) return format("%s,%s,%s", tostring(h.t), tostring(h.name), tostring(h.id)) end
+-- Eintrag an die Stelle, an die er nach der Zeit gehoert (bei allen dieselbe Reihenfolge)
+function NL.HistInsert(e)
+  local h = NexLootDB.history
+  local p = #h
+  local function Less(a, b)
+    if a.t ~= b.t then return (a.t or 0) < (b.t or 0) end
+    if a.name ~= b.name then return tostring(a.name) < tostring(b.name) end
+    return (a.id or 0) < (b.id or 0)
+  end
+  while p >= 1 and Less(e, h[p]) do p = p - 1 end
+  table.insert(h, p + 1, e)
+end
+function NL.HistRemOp(i)
+  local h = NexLootDB.history[i]
+  if not h then return "R," .. i end
+  return format("R,%d,%d,%s,%d", i, h.t or 0, h.name or "", h.id or 0)
+end
+function NL.HistFind(i, t, name, id)
+  local h = NexLootDB.history
+  if not (t and name and id) then return h[i] and i or nil end
+  local function Is(x) return x and x.t == t and x.name == name and x.id == id end
+  if Is(h[i]) then return i end
+  for k = #h, 1, -1 do if Is(h[k]) then return k end end
+  return nil
+end
+function NL.LogD(rev, text)
+  NL.dlog[rev] = NL.dlog[rev] or {}
+  NL.dlog[rev][text or ""] = true
+  NL.dlog[rev - 300] = nil
+end
+-- sure: wir kennen eine andere Aenderung mit derselben Nummer. Sonst (gerade eingeloggt oder ganzen Stand geholt) koennte es auch eine
+-- spaete Kopie von etwas sein, das wir schon haben und das seitdem geloescht wurde: dann nur, was juenger ist als unser Stand (dbBase)
+NL.dbBase = 0
+function NL.MergeOp(op, sure)
+  local t = { strsplit(",", op) }
+  if t[1] == "H" then
+    local at, name, id = tonumber(t[2]), t[3], tonumber(t[4])
+    if not (at and name and id) or NL.histGone[t[2] .. "," .. name .. "," .. t[4]] or NL.HistFind(0, at, name, id) then return end
+    if not sure and at <= NL.dbBase then return end
+    local n = #NexLootDB.history
+    ApplyOp(op)
+    if #NexLootDB.history > n then NL.HistInsert(table.remove(NexLootDB.history)) end
+  elseif t[1] == "R" then
+    if tonumber(t[3]) then ApplyOp(op) end
+  elseif t[1] ~= "B" then
+    ApplyOp(op) -- (Beitritte, Sessions, Teilnehmer ...: doppelt schadet nicht, der neuere Stand gewinnt)
+  end
+end
+function NL.MergeD(rev, text)
+  local l = NL.dlog[rev]
+  if l and l[text or ""] then return end
+  NL.LogD(rev, text)
+  for op in string.gmatch(text or "", "[^;]+") do NL.MergeOp(op, l ~= nil) end
+end
+
+-- Ganzen Stand uebernehmen (SE), wenn er neuer ist. 0.62.11:
+--  * die eigenen Eintraege der letzten 10 Minuten kommen danach wieder dazu (bisher gingen sie verloren, wenn der Absender sie nicht kannte)
+--  * ist unsere Nummer waehrend des Abgleichs genauso hoch geworden (selbst etwas eingetragen, oder die naechste Aenderung kam an),
+--    fehlte bisher fuer immer, was die anderen in unserer Abwesenheit eingetragen hatten. Jetzt wird es ergaenzt.
+NL.ownD, NL.reqRev, NL.reqAt = {}, nil, 0
+function NL.TakeSync(p)
+  local db, now = NexLootDB, time()
+  local own = {}
+  for _, o in ipairs(NL.ownD) do if now - o.at < 600 then own[#own + 1] = o end end
+  local behind, asked = p.newer, NL.reqRev and p.rev > NL.reqRev and now - NL.reqAt < 900
+  if asked then for _, o in ipairs(own) do if o.at >= NL.reqAt then behind = true end end end
+  if p.force or p.rev > db.rev then
+    db.coins, db.history = p.coins, p.hist
+    db.rev = p.rev
+    if p.decay and p.decay > 0 then db.lastDecay = math.max(db.lastDecay or 0, p.decay) end
+    NL.dlog, NL.dbBase, NL.reqRev = {}, p.at or now, nil
+    if p.force then NL.ownD = {} return end
+    for _, o in ipairs(own) do for op in o.text:gmatch("[^;]+") do NL.MergeOp(op, true) end end
+  elseif behind or asked then
+    local has = {}
+    for _, x in ipairs(p.hist) do has[NL.HistKey(x)] = true end
+    for i = behind and #db.history or 0, 1, -1 do -- aus der Zeit vor dem Einloggen und dort nicht mehr dabei: inzwischen geloescht
+      local x = db.history[i]
+      if (x.t or 0) <= NL.dbBase and not has[NL.HistKey(x)] then table.remove(db.history, i) end
+    end
+    for _, x in ipairs(p.hist) do
+      if not NL.histGone[NL.HistKey(x)] and not NL.HistFind(0, x.t, x.name, x.id) then NL.HistInsert(x) end
+    end
+    NL.reqRev = nil
+  end
+end
+
 function Commit(ops)
   if TEST.on then -- Testmodus: nur Test-Coins aendern, nichts speichern oder senden
     for _, op in ipairs(ops) do
@@ -663,6 +784,9 @@ function Commit(ops)
   for _, chunk in ipairs(Chunks(ops)) do
     NexLootDB.rev = NexLootDB.rev + 1
     seenRev = math.max(seenRev, NexLootDB.rev)
+    NL.LogD(NexLootDB.rev, chunk) -- 0.62.11
+    NL.ownD[#NL.ownD + 1] = { at = time(), text = chunk }
+    if #NL.ownD > 60 then table.remove(NL.ownD, 1) end
     local msg = format("D\t%d\t%s", NexLootDB.rev, chunk)
     if GroupChannel() or not guild then Send(msg) end -- an die Gruppe (allein: nur lokal)
     if guild then Send(msg, true, "GUILD") end        -- und an die ganze Gilde, damit alle Online-Spieler aktuell bleiben
@@ -708,9 +832,12 @@ function DrainBuffer()
   while dBuffer[NexLootDB.rev + 1] do
     local r = NexLootDB.rev + 1
     for op in string.gmatch(dBuffer[r], "[^;]+") do ApplyOp(op) end
+    NL.LogD(r, dBuffer[r]) -- 0.62.11
     dBuffer[r] = nil
     dBufferCount = dBufferCount - 1
     NexLootDB.rev = r
+    for _, x in ipairs(NL.dAlt[r] or {}) do NL.MergeD(r, x) end
+    NL.dAlt[r] = nil
   end
 end
 
@@ -724,6 +851,12 @@ function RequestSync()
   end
   if GetTime() - lastReq < 60 then return end
   lastReq = GetTime()
-  Send("REQ\t" .. NexLootDB.rev .. "\t" .. NL.PermRev(), true, ch)
+  -- 0.62.11 (siehe NL.TakeSync): die erste Anfrage nach dem Einloggen nennt den Stand vom Einloggen - auch wenn wir seitdem schon selbst
+  -- etwas eingetragen haben (sonst saehe es so aus, als waeren wir auf dem neuesten Stand)
+  local base, at = NexLootDB.rev, time()
+  if NL.loginRev and NL.loginRev < base then base, at = NL.loginRev, NL.dbLogin or at end
+  NL.loginRev = nil
+  if not NL.reqRev or time() - NL.reqAt > 900 then NL.reqRev, NL.reqAt = base, at end
+  Send("REQ\t" .. base .. "\t" .. NL.PermRev(), true, ch)
 end
 

@@ -345,6 +345,46 @@ function NL.PruneVersions()
   end
 end
 C_Timer.After(20, function() pcall(NL.PruneVersions) end)
+-- 0.63.0: Gibt es eine neuere Version? Zaehlt erst, wenn drei andere sie (oder eine noch neuere) haben - sonst meldet der Testbau eines
+-- Einzelnen ein Update, das es noch gar nicht gibt. Gemerkte Versionen gelten zwei Wochen, so geht es auch, wenn gerade kaum jemand
+-- online ist. Gibt den Text der Version zurueck (aus Zahlen gebaut, nichts Fremdes) und wie viele sie haben.
+NL.VER_NEED = 3
+function NL.VerText(n) return ("%d.%d.%d"):format(math.floor(n / 1000000), math.floor(n / 1000) % 1000, n % 1000) end
+function NL.NewerVersion()
+  if TEST.on then return nil end
+  local mine, have, list = NL.VerNum(VERSION), {}, {}
+  local function add(name, v)
+    local n = NL.VerNum(v)
+    if n > mine and n < 1000000000 and name ~= ME and (have[name] or 0) < n then have[name] = n end
+  end
+  for name, x in pairs(NexLootDB and type(NexLootDB.vers) == "table" and NexLootDB.vers or {}) do
+    if type(x) == "table" and tonumber(x.t) and time() - x.t < 14 * 86400 then add(name, x.v) end
+  end
+  for name, x in pairs(NL.versions) do add(name, x.v) end
+  for _, n in pairs(have) do list[#list + 1] = n end
+  if #list < NL.VER_NEED then return nil end
+  table.sort(list, function(a, b) return a > b end)
+  local best, cnt = list[NL.VER_NEED], 0
+  for _, n in ipairs(list) do if n >= best then cnt = cnt + 1 end end
+  return NL.VerText(best), cnt
+end
+-- Hinweis im Chat (je Version hoechstens einmal am Tag) und oben im Fenster
+function NL.VerHint()
+  NL.verWait = nil
+  local v = NL.NewerVersion()
+  if NL.RefreshVerText then NL.RefreshVerText(v) end
+  if not v or not NexLootDB then return end
+  if NL.EncounterOn and NL.EncounterOn() then NL.VerHintSoon(60) return end -- (nicht mitten im Bosskampf)
+  local day, h = date("%Y-%m-%d"), NexLootDB.verHint
+  if type(h) == "table" and h.v == v and h.d == day then return end
+  NexLootDB.verHint = { v = v, d = day }
+  say(T("|cffffb547Es gibt eine neue Version:|r NexLoot %s (du hast %s). Bitte in der CurseForge-App aktualisieren, danach /reload.", v, VERSION))
+end
+function NL.VerHintSoon(sec)
+  if NL.verWait then return end
+  NL.verWait = true
+  C_Timer.After(sec or 8, function() NL.VerHint() end)
+end
 function NL.QueryVersions(force)
   NL.SetVersion(ME, VERSION)
   if not force and GetTime() - (NL.lastVerQ or -1000) < 60 then return end
@@ -416,6 +456,10 @@ function NL.Whisper(name, text, any)
 end
 function NL.PumpWhisper()
   if NL.wBusy or #NL.wq == 0 then return end
+  if NL.ChatLocked() then -- 0.62.11: im Bosskampf: danach
+    if not NL.wLater then NL.wLater = true; C_Timer.After(5, function() NL.wLater = nil; NL.PumpWhisper() end) end
+    return
+  end
   local w = NL.wq[1]
   local hyphen = (w.name:gsub(" ", "-", 1))
   local forms = (hyphen == w.name) and { w.name }
@@ -549,7 +593,7 @@ function NL.TradeCheck()
         w.popup, w.last = true, now
         alerts[#alerts + 1] = T("%s  ->  %s  |cffff6060noch %s handelbar|r", link, NL.ColorName(e.name), NL.FmtLeft(left))
         NL.Whisper(e.name, T("[NexLoot] Bitte hol %s bei mir ab - nur noch %s handelbar!", link, NL.FmtLeft(left)))
-      elseif left <= 300 and now - (w.last or 0) >= 29 then
+      elseif left <= 300 and now - (w.last or 0) >= 29 and not NL.ChatLocked() then
         w.last = now
         NL.Whisper(e.name, T("[NexLoot] Letzte Chance: %s ist nur noch %s handelbar - bitte jetzt anhandeln!", link, NL.FmtLeft(left)))
       end

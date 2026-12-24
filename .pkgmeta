@@ -9,3 +9,4 @@ ignore:
   - .github
   - .vscode
   - .gitignore
+  - checksums.txt

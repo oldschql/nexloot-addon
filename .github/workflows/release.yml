@@ -1,15 +1,19 @@
 name: Release NexLoot
 
-# Startet NUR so (sonst nie):
-#  - Branch "release/<Version>" wird angelegt/gepusht (z. B. release/0.61.5), oder
-#  - Tag "<Version>" wird gepusht (z. B. 0.61.5).
-# Normale Commits auf main loesen keinen Upload aus.
+# Veroeffentlicht von selbst: Liegt auf main eine Version (## Version in NexLoot.toc), die es noch nicht als Tag gibt, geht sie zu
+# CurseForge - aber nur, wenn alle Dateien vollstaendig und zusammen von dieser Version sind (checksums.txt). Gibt es die Version schon,
+# passiert nichts. Wie bisher gehen auch:
+#  - Branch "release/<Version>" anlegen (z. B. release/0.63.0)
+#  - Tag "<Version>" pushen
+#  - von Hand: Reiter Actions -> Release NexLoot -> Run workflow
 on:
   push:
     branches:
+      - main
       - 'release/**'
     tags:
       - '**'
+  workflow_dispatch:
 
 permissions:
   contents: write   # damit der Tag nach dem Upload gespeichert werden kann
@@ -29,41 +33,70 @@ jobs:
           fetch-depth: 0
 
       - name: Version bestimmen
-        run: |
-          if [[ "$GITHUB_REF" == refs/heads/release/* ]]; then
-            v="${GITHUB_REF_NAME#release/}"
-          else
-            v="$GITHUB_REF_NAME"
-          fi
-          v="${v#v}"
-          echo "VERSION=$v" >> "$GITHUB_ENV"
-          echo "Version: $v"
-
-      - name: Pruefen (Version, keine privaten Daten)
+        id: v
         run: |
           set -e
-          toc=$(sed -n 's/^## Version: *//p' NexLoot.toc | tr -d '\r')
-          lua=$(sed -n 's/^VERSION *= *"\(.*\)".*/\1/p' NexLoot.lua | tr -d '\r')
-          echo "Release: $VERSION  TOC: $toc  NexLoot.lua: $lua"
-          [ "$VERSION" = "$toc" ] || { echo "::error::Version $VERSION passt nicht zu ## Version $toc"; exit 1; }
-          [ "$VERSION" = "$lua" ] || { echo "::error::Version $VERSION passt nicht zu VERSION $lua"; exit 1; }
-          grep -q '^## X-Curse-Project-ID: 1741453' NexLoot.toc || { echo "::error::X-Curse-Project-ID fehlt"; exit 1; }
-          if git ls-files | grep -qx 'WebData.lua' && grep -qvE '^[[:space:]]*(--.*)?$|^NexLootWebData = nil[[:space:]]*$' WebData.lua; then echo "::error::WebData.lua enthaelt Daten"; exit 1; fi
-          if git grep -nIE 'NEXLOOT1:|discord(app)?\.com/api/webhooks' -- . ':!.github'; then
-            echo "::error::Verbindungscode oder Discord-Webhook gefunden"; exit 1
+          toc=$(sed -n 's/^## Version: *//p' NexLoot.toc | tr -d '\r' | head -n 1)
+          case "$GITHUB_REF" in
+            refs/heads/release/*) v="${GITHUB_REF_NAME#release/}" ;;
+            refs/tags/*) v="$GITHUB_REF_NAME" ;;
+            *) v="$toc" ;;
+          esac
+          v="${v#v}"
+          [[ "$v" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "::error::Das ist keine Version: '$v'"; exit 1; }
+          echo "VERSION=$v" >> "$GITHUB_ENV"
+          neu=ja
+          if [[ "$GITHUB_REF" != refs/tags/* ]] && git ls-remote --exit-code --tags origin "refs/tags/$v" >/dev/null; then
+            neu=nein
+            echo "::notice::Version $v ist schon veroeffentlicht - nichts zu tun. (Fuer eine neue Version zuerst die Nummer in NexLoot.toc und NexLoot.lua erhoehen.)"
           fi
-          if [[ "$GITHUB_REF" == refs/heads/* ]] && git ls-remote --exit-code --tags origin "refs/tags/$VERSION" >/dev/null; then
-            echo "::error::Tag $VERSION gibt es schon - diese Version wurde bereits veroeffentlicht"; exit 1
+          echo "neu=$neu" >> "$GITHUB_OUTPUT"
+          echo "Version: $v  neu: $neu"
+
+      - name: Pruefen (alles vollstaendig, keine privaten Daten)
+        if: steps.v.outputs.neu == 'ja'
+        run: |
+          fehler=0
+          f() { echo "::error::$1"; fehler=1; }
+          toc=$(sed -n 's/^## Version: *//p' NexLoot.toc | tr -d '\r' | head -n 1)
+          lua=$(sed -n 's/^VERSION *= *"\(.*\)".*/\1/p' NexLoot.lua | tr -d '\r' | head -n 1)
+          neu=$(sed 's/^\xEF\xBB\xBF//' CHANGELOG.txt | tr -d '\r' | grep -m 1 -oE '^[^A-Za-z0-9]*(Version )?[0-9]+\.[0-9]+\.[0-9]+' | grep -oE '[0-9]+\.[0-9]+\.[0-9]+' || true)
+          sum=$(sed -n 's/^# NexLoot \([0-9.]*\).*/\1/p' checksums.txt 2>/dev/null | tr -d '\r' | head -n 1 || true)
+          echo "Release: $VERSION  NexLoot.toc: $toc  NexLoot.lua: $lua  CHANGELOG.txt: $neu  checksums.txt: $sum"
+          [ "$VERSION" = "$toc" ] || f "Version $VERSION passt nicht zu ## Version $toc in NexLoot.toc"
+          [ "$VERSION" = "$lua" ] || f "Version $VERSION passt nicht zu VERSION $lua in NexLoot.lua (alte Datei?)"
+          [ "$VERSION" = "$neu" ] || f "CHANGELOG.txt beginnt mit $neu statt $VERSION (alte Datei?)"
+          grep -q '^## X-Curse-Project-ID: 1741453' NexLoot.toc || f "X-Curse-Project-ID fehlt in NexLoot.toc"
+          # jede Datei aus der toc muss da sein
+          while IFS= read -r d; do
+            [ -f "$d" ] || f "Datei fehlt: $d (steht in NexLoot.toc)"
+          done < <(tr -d '\r' < NexLoot.toc | grep -vE '^[[:space:]]*(#|$)' | tr '\\' '/')
+          # und genau so, wie sie zu dieser Version gehoert
+          if [ "$sum" = "$VERSION" ]; then
+            while read -r h d; do
+              if [ ! -f "$d" ]; then f "Datei fehlt: $d"
+              elif [ "$(sha256sum "$d" | cut -d ' ' -f 1)" != "$h" ]; then f "Datei passt nicht zu $VERSION: $d (alte oder unvollstaendige Datei hochgeladen?)"; fi
+            done < <(tr -d '\r' < checksums.txt | grep -E '^[0-9a-f]{64}  ')
+            while IFS= read -r d; do
+              tr -d '\r' < checksums.txt | grep -qF "  $d" || f "Datei fehlt in checksums.txt: $d"
+            done < <(git ls-files '*.lua' '*.toc')
+          else
+            f "checksums.txt gehoert zu ${sum:-keiner Version} statt $VERSION (mit hochladen)"
           fi
+          if [ ! -f WebData.lua ] || grep -qvE '^[[:space:]]*(--.*)?$|^NexLootWebData = nil[[:space:]]*$' WebData.lua; then f "WebData.lua fehlt oder enthaelt Daten"; fi
+          if git grep -nIE 'NEXLOOT1:|discord(app)?\.com/api/webhooks' -- . ':!.github'; then f "Verbindungscode oder Discord-Webhook gefunden"; fi
+          [ "$fehler" = 0 ] || { echo "::error::Nicht veroeffentlicht. Fehlende oder alte Dateien nachreichen - dann laeuft es von selbst noch einmal."; exit 1; }
+          echo "Alles vollstaendig."
 
       - name: Tag lokal setzen
-        if: startsWith(github.ref, 'refs/heads/')
+        if: steps.v.outputs.neu == 'ja' && !startsWith(github.ref, 'refs/tags/')
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git tag -a "$VERSION" -m "NexLoot $VERSION"
 
       - name: Packager holen (BigWigsMods/packager v2)
+        if: steps.v.outputs.neu == 'ja'
         run: |
           git clone -q --depth 1 --branch v2 https://github.com/BigWigsMods/packager.git "$RUNNER_TEMP/packager"
           INPUT_PANDOC=false "$RUNNER_TEMP/packager/setup-packager.sh"
@@ -71,10 +104,11 @@ jobs:
       # Spielversion fest: WoW Forever 1.60.1 (wie bei CurseForge).
       # Bei einem neuen Forever-Patch hier anpassen.
       - name: Paketieren und zu CurseForge hochladen
+        if: steps.v.outputs.neu == 'ja'
         run: |
           GITHUB_EVENT_NAME=push GITHUB_REF="refs/tags/$VERSION" GITHUB_REF_NAME="$VERSION" \
             "$RUNNER_TEMP/packager/release.sh" -g 1.60.1
 
       - name: Tag im Repo speichern
-        if: startsWith(github.ref, 'refs/heads/')
+        if: steps.v.outputs.neu == 'ja' && !startsWith(github.ref, 'refs/tags/')
         run: git push origin "refs/tags/$VERSION"

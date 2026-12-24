@@ -81,6 +81,7 @@ function NL.DeletePlayer(name)
   for _, h in ipairs(NexLootDB.history) do if h.name ~= name then keep[#keep + 1] = h end end
   NexLootDB.history = keep
   NexLootDB.rev = NexLootDB.rev + 1
+  NL.dlog, NL.dbBase = {}, time() -- (0.62.11)
   seenRev = math.max(seenRev, NexLootDB.rev)
   if IsInGuild and IsInGuild() then FullSync(false, "GUILD") else FullSync(false) end
   Refresh()
@@ -260,6 +261,7 @@ function NL.DoWipe(what, r)
   NL.AddWipe(m)
   NL.PruneWipedSessions()
   db.rev = db.rev + 1
+  NL.dlog, NL.dbBase = {}, now -- (0.62.11: nichts Aelteres mehr ergaenzen)
   seenRev = math.max(seenRev, db.rev)
   if IsInGuild and IsInGuild() then FullSync(true, "GUILD") else FullSync(true) end
   Refresh()
@@ -290,6 +292,7 @@ function NL.DeleteSession(e)
   if NL.fSession == e then NL.fSession = nil end
   if NL.ended and NL.ended.retro == e then NL.ended = nil end
   db.rev = db.rev + 1
+  NL.dlog, NL.dbBase = {}, now -- (0.62.11: nichts Aelteres mehr ergaenzen)
   seenRev = math.max(seenRev, db.rev)
   if IsInGuild and IsInGuild() then FullSync(true, "GUILD") else FullSync(true) end
   Refresh()

@@ -115,7 +115,8 @@ local function RowTip(row)
       local tx, col
       if c.st == "ok" or c.st == "low" then
         tx = (c.a.id and NL.ConsName(c.a.id) or T("drin")) .. ((c.a.x) and (" · " .. Mins(c.a)) or "")
-        col = TXT[c.st]
+        if c.swap then tx = tx .. " · " .. T("nicht angelegt") end -- 0.63.0
+        col = TXT[c.swap and "low" or c.st]
       elseif c.st == "miss" then
         tx, col = T("fehlt"), TXT.miss
       elseif c.st == "unk" then
@@ -628,7 +629,7 @@ local function PaintNow(r, res)
   local cells = { F = {}, E = {}, S = {}, W = {}, O = {}, J = {} }
   for _, c in ipairs(res.cells) do
     if c.s.on or c.st == "ok" or c.st == "low" then
-      local t = cells[c.s.k]
+      local t = cells[c.s.k] or (c.s.k == "A" and cells.J) -- (0.63.0: Munition bei den Extras)
       if t then t[#t + 1] = c end
     end
   end
@@ -1477,7 +1478,7 @@ local function BuildList()
   L.tgtB:Tip("ANCHOR_TOP", function() return "In welche Kategorie?",
     "„automatisch“: nach Art des Items - ein Elixier kommt zu seiner Gruppe, sonst entsteht ein neuer Platz. Oder eine Kategorie wählen, auch eine eigene (+ Neue Kategorie)." end)
   local HINT = { F = "Dort zählt nur ein Fläschchen.", S = "Dort zählt nur Essen.", W = "Dort zählen nur Steine, Öle und Gifte.",
-    O = "Dort zählen nur Steine, Öle und Gifte." } -- (0.56.13: in Elixiere, Extras und eigene passt alles ausser Essen)
+    O = "Dort zählen nur Steine, Öle und Gifte.", A = "Dort zählt nur Munition." } -- (0.56.13: in Elixiere, Extras und eigene passt alles ausser Essen)
   local function Add()
     local txt = L.edit:GetText() or ""
     local id = tonumber(txt:match("item:(%d+)") or txt:match("^%s*(%d+)%s*$"))
@@ -1498,7 +1499,9 @@ local function BuildList()
     elseif a == "gezaehlt" then
       say("Tränke, Sprengstoff und Gesundheitssteine zählt NexLoot immer - die brauchen keinen Platz.")
     elseif a == "passt" then -- (b = Platz)
-      say(T("„%s“ passt nicht in „%s“.", nm, NL.ConsSlotName(b)) .. " " .. T(HINT[b.k] or "Essen zählt in seinem eigenen Platz."))
+      say(T("„%s“ passt nicht in „%s“.", nm, NL.ConsSlotName(b)) .. " " ..
+        T(HINT[b.k] or (NL.CONS[id].k == "A" and "Munition zählt in ihrem eigenen Platz.") or "Essen zählt in seinem eigenen Platz."))
+    elseif a == "jaeger" then say("Munition gibt es nur in der Liste der Jäger.") -- 0.63.0
     else
       say(T("Item %d kennt NexLoot nicht als Consumable (Liste aus wowsims Forever).", id))
     end

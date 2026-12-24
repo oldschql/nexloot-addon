@@ -1568,7 +1568,7 @@ do
     local busy = Busy()
     u.empty:SetShown(#list == 0)
     if #list == 0 then
-      if u.q ~= "" and #u.q < 3 and not next(NL.RecipeView(u.q, u.prof, false)) then NL.SetT(u.empty, "Weiter tippen …")
+      if u.q ~= "" and #u.q < 3 and not next((NL.RecipeView(u.q, u.prof, false))) then NL.SetT(u.empty, "Weiter tippen …")
       elseif all > 0 then NL.SetT(u.empty, "Alles ausgeblendet. Klick oben auf eine Seltenheit, um sie wieder anzuzeigen.")
       elseif busy then NL.SetT(u.empty, "NexLoot fragt die Gilde …")
       elseif u.online then NL.SetT(u.empty, "Gerade ist niemand online, der so ein Rezept kann.")

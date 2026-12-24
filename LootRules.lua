@@ -819,6 +819,7 @@ function NL.RestoreSession()
     return false
   end
   session.host, session.items, session.sid, session.name = ME, sv.items, sv.sid, sv.name
+  NL.restoredAt = GetTime() -- 0.62.11
   session.shost, session.prev = sv.shost, sv.prev
   hostNext = math.max(hostNext, tonumber(sv.next) or 0)
   local voting = false
@@ -863,6 +864,15 @@ function NL.RestoreSession()
   say(TEST.on and "Testmodus-Session wiederhergestellt."
     or "Deine Loot-Session wurde wiederhergestellt - du kannst sie ganz normal weiterführen.")
   if not TEST.on and IsInGroup() then
+    -- 0.62.11: kurz vor dem Neuladen zugeteilt oder neu geoeffnet, und die Nachricht ging nicht mehr raus: jetzt nachholen
+    C_Timer.After(3, function()
+      for idx, it in pairs(session.host == ME and session.items or {}) do
+        if it.unsent == "RES" and it.state == "done" and it.winner then
+          SSend(format("RES\t%d\t%s\t%s\t", idx, it.winner, it.result or "?"))
+        elseif it.unsent == "REO" and it.state == "ready" then SSend("REO\t" .. idx) end
+        it.unsent = nil
+      end
+    end)
     Send("HI") -- "bin wieder da": wer die Session in der Zwischenzeit verloren hat, fragt nach
     C_Timer.After(2, function() RequestSession(true) end)
   end

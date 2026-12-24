@@ -13,7 +13,23 @@ NL.CONS_STAND = "f040d46"
 -- Juju Might = Angriffskraft, Moorwurzel = Waffenschaden; Mungo, Grizzly, Phalanx und Wicked Regeneration zaehlen in der
 -- Pflichtliste fuer beide Werte, die sie geben.
 --      P Trank, X Sprengstoff, C Beschworenes (Gesundheitsstein, Rune, Tee), J Extra (Juju, Zanza, Rum, Chili ...)
+--      A Munition (0.63.0, von Hand ergaenzt: Pfeile und Kugeln aus den Spieldaten von WoW Forever; siehe auch Ammo.lua)
 NL.CONS_RAW = {
+  [9399] = { "A", nil, 35, nil, nil, "Precision Arrow" },
+  [10512] = { "A", nil, 37, nil, nil, "Hi-Impact Mithril Slugs" },
+  [10513] = { "A", nil, 44, nil, nil, "Mithril Gyro-Shot" },
+  [10579] = { "A", nil, 37, nil, nil, "Explosive Arrow" },
+  [11284] = { "A", nil, 40, nil, nil, "Accurate Slugs" },
+  [11285] = { "A", nil, 40, nil, nil, "Jagged Arrow" },
+  [11630] = { "A", nil, 47, nil, nil, "Rockshard Pellets" },
+  [12654] = { "A", nil, 54, nil, nil, "Doomshot" },
+  [13377] = { "A", nil, 56, nil, nil, "Miniature Cannon Balls" },
+  [15997] = { "A", nil, 52, nil, nil, "Thorium Shells" },
+  [18042] = { "A", nil, 52, nil, nil, "Thorium Headed Arrow" },
+  [19316] = { "A", nil, 51, nil, nil, "Ice Threaded Arrow" },
+  [19317] = { "A", nil, 51, nil, nil, "Ice Threaded Bullet" },
+  [274387] = { "A", nil, 60, nil, nil, "Swiftfeather Arrow" },
+  [274388] = { "A", nil, 60, nil, nil, "Swiftstrike Shot" },
   [1072] = { "P", 438, 25, nil, nil, "Full Moonshine" },
   [1254] = { "V", 758, 28, nil, 1803, "Lesser Firestone" },
   [1322] = { "C", 7396, 21, nil, nil, "Fishliver Oil" },
@@ -389,6 +405,7 @@ NL.CONS_PROFILES = {
     { k = "J", g = "Strength", p = 12451, i = { 12451, 250350, 250351, 9206, 13453, 250349 }, on = false },
   } },
   { key = "HUNTER:DPS", c = "HUNTER", r = "D", de = "Jäger", en = "Hunter", src = "hunter/dps/defaults.siml", slots = {
+    { k = "A", p = 274387, i = { 274387, 274388, 13377, 12654 }, own = true, c = { 274387, 274388, 13377, 12654 }, on = false },
     { k = "F", p = 274274, i = {}, on = true },
     { k = "E", g = "Critical Strike", p = 13452, i = { 13452, 250337, 250338, 250348, 250351 }, on = true },
     { k = "E", g = "Strength", p = 9206, i = { 9206, 12451, 250350, 250351, 13453, 250349 }, on = false },

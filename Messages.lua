@@ -45,6 +45,7 @@ function OnAddonMsg(prefix, msg, channel, sender)
   if not who then return end
   local mine = (who == ME)
   if not mine and not NL.seen[who] then NL.seen[who] = GetTime() end
+  if snap then NL.SnapNote(cmd, a, msg, channel, sender) end -- 0.62.11: kam, waehrend der Stand der Session uebertragen wird
   local am = NL.ANY_MSG and NL.ANY_MSG[cmd] -- 0.56.9: aus der Gruppe und der Gilde (Pflichtliste, Consumables.lua)
   if am then
     local ok, err = pcall(am, who, mine, msg, channel)
@@ -91,6 +92,7 @@ function OnAddonMsg(prefix, msg, channel, sender)
       fresh = true
     end
     if fresh then
+      session.since, session.snapAt = GetTime(), nil -- 0.62.11
       session.sid = tonumber(c) or NL.NewSid(who)
       local nm, _, sh = select(5, strsplit("\t", msg))
       session.shost = (sh and sh ~= "" and Canon(sh) ~= who) and Canon(sh) or nil
@@ -102,6 +104,7 @@ function OnAddonMsg(prefix, msg, channel, sender)
       end
     end
     session.host = who
+    if not mine then NL.AddGap(idx) end -- 0.62.11: fehlt ein Item davor (Ladebildschirm, gerade eingeloggt)?
     local own = select(6, strsplit("\t", msg))
     own = (own and own ~= "") and Canon(own) or nil
     session.items[idx] = { id = id, responses = {}, acks = {}, state = "vote", posted = GetTime(), owner = own }
@@ -210,6 +213,7 @@ function OnAddonMsg(prefix, msg, channel, sender)
     if who ~= session.host then return end
     local it = session.items[tonumber(a) or 0]
     if it then
+      it.unsent = nil -- (0.62.11: angekommen)
       it.winner = b
       it.result = c or "?"
       it.state = "done"
@@ -217,13 +221,13 @@ function OnAddonMsg(prefix, msg, channel, sender)
       it.suggest, it.tie = nil, nil
       NL.LogResult(tonumber(a), b, c or "?")
       local holder = it.owner or who
-      if not TEST.on and it.owner == ME and not mine and b and b ~= "-" and b ~= ME then
+      if not TEST.on and it.owner == ME and not mine and b and b ~= "-" and b ~= ME and not NL.quiet then
         AddPendingTrade(b, it.id, time()) -- wir haben das Item eingestellt: Uebergabe liegt bei uns
       end
       -- 0.50.1: "?" = der Host hat das Item nicht in der Tasche. Habe ich es frisch gelootet, melde ich mich (HAVE) und
       -- handle es selbst; wer es hat, steht gleich fest (OWN) - erst dann bekommt der Gewinner die Nachricht.
       local seek = select(5, strsplit("\t", msg)) == "?"
-      local lvl = (seek and not mine and not TEST.on and not it.owner and b and b ~= "-") and NL.HoldLevel(it.id) or 0
+      local lvl = (seek and not mine and not TEST.on and not it.owner and b and b ~= "-" and not NL.quiet) and NL.HoldLevel(it.id) or 0
       if lvl > 0 then
         it.claim = true
         if b ~= ME then AddPendingTrade(b, it.id, time()) end
@@ -282,7 +286,7 @@ function OnAddonMsg(prefix, msg, channel, sender)
     if who ~= session.host then return end
     local it = session.items[tonumber(a) or 0]
     if it then
-      it.seek = nil -- 0.50.1: (Suche nach dem, der das Item hat, abbrechen; eigene Meldung zuruecknehmen)
+      it.seek, it.unsent = nil, nil -- 0.50.1: (Suche nach dem, der das Item hat, abbrechen; eigene Meldung zuruecknehmen)
       if it.claim and it.winner and it.winner ~= "-" then RemovePendingTrade(it.winner, it.id) end
       it.claim = nil
       if it.owner == ME and not mine and it.winner and it.winner ~= "-" then RemovePendingTrade(it.winner, it.id) end
@@ -293,6 +297,7 @@ function OnAddonMsg(prefix, msg, channel, sender)
     end
 
   elseif cmd == "CLR" then
+    NL.SnapClosed(who) -- 0.62.11
     if who ~= session.host and (TEST.on or not NL.Has(who, "C")) then return end
     if session.host == ME and not mine then say(T("%s hat die Session beendet.", NL.ColorName(who))) end
     NL.LogClose()
@@ -343,8 +348,9 @@ function OnAddonMsg(prefix, msg, channel, sender)
       Send("SS\t" .. who .. "\tX", "mid") -- "ich habe diese Session nicht mehr"
     elseif session.host and session.host == who and next(session.items) then
       -- der Host selbst hat neu geladen: ein Gruppenmitglied hilft aus (nur eins)
-      local asked = GetTime()
-      C_Timer.After(0.5 + math.random() * 2, function()
+      -- 0.62.11: wer den Stand eben erst selbst geholt hat, wartet laenger - er weiss nicht mehr als der Host
+      local asked, late = GetTime(), session.snapAt and GetTime() - session.snapAt < 600
+      C_Timer.After((late and 4 or 0.5) + math.random() * 2, function()
         if (snapSeen[who] or 0) < asked then SendSnapshot(who) end
       end)
     end
@@ -354,6 +360,7 @@ function OnAddonMsg(prefix, msg, channel, sender)
     local target, kind = p[2], p[3]
     if kind == "B" and target then snapSeen[target] = GetTime() end
     if target ~= ME then return end
+    if snap then snap.last = GetTime() end
     if kind == "X" then
       if session.host == who and not TEST.on then
         session.host, session.items, session.deadline, sel = nil, {}, nil, nil
@@ -368,9 +375,11 @@ function OnAddonMsg(prefix, msg, channel, sender)
       if not ((who == host and CanHost(sender)) or host == ME) then return end
       if session.host and session.host ~= host then return end
       local sid = tonumber(p[7])
-      snap = { from = who, host = host, left = tonumber(p[5]) or -1, maxIdx = tonumber(p[6]) or 0, names = {}, items = {},
+      if not NL.SnapFresh(host, sid) then snap = nil return end -- 0.62.11: diese Session ist inzwischen zu Ende
+      snap = { at = GetTime(), last = GetTime(), later = {}, from = who, host = host, left = tonumber(p[5]) or -1, maxIdx = tonumber(p[6]) or 0, names = {}, items = {},
         sid = (sid and sid > 0) and sid or nil, name = (p[8] and p[8] ~= "") and p[8] or nil,
         shost = (p[9] and p[9] ~= "") and p[9] or nil, paused = p[10] == "P", vt = tonumber(p[11]) } -- (0.56.18: Pause, Zeit)
+      NL.SnapWatch(snap) -- 0.62.11: bricht die Uebertragung ab, noch einmal fragen
     elseif snap and snap.from == who then
       if kind == "N" then
         local i = tonumber(p[4]) or 1
@@ -385,7 +394,7 @@ function OnAddonMsg(prefix, msg, channel, sender)
       elseif kind == "X" then
         snap = nil
       elseif kind == "E" then
-        ApplySnapshot()
+        NL.SnapEnd()
       else
         local it = snap.items[tonumber(p[4]) or 0]
         if it and kind == "R" then
@@ -426,7 +435,7 @@ function OnAddonMsg(prefix, msg, channel, sender)
 
   elseif cmd == "HI" then -- ein Host ist nach Disconnect/Reload zurueck
     if not mine then NL.TellTaken(who) end
-    if not mine and not session.host and not TEST.on and GetTime() - (NL.lastHi or -1000) > 10 then
+    if not mine and (not session.host or (session.host == who and NL.HasGap())) and not TEST.on and GetTime() - (NL.lastHi or -1000) > 10 then -- (0.62.11: auch, wenn Items fehlen)
       NL.lastHi = GetTime()
       lastSReq = -1000
       C_Timer.After(0.5 + math.random() * 2, function() RequestSession(true) end)
@@ -439,6 +448,7 @@ function OnAddonMsg(prefix, msg, channel, sender)
     if rev == NexLootDB.rev + 1 then
       for op in string.gmatch(b or "", "[^;]+") do ApplyOp(op) end
       NexLootDB.rev = rev
+      NL.LogD(rev, b) -- 0.62.11
       DrainBuffer()
     elseif rev > NexLootDB.rev + 1 then
       -- Luecke: aufheben und nach dem Abgleich in der richtigen Reihenfolge anwenden
@@ -446,8 +456,13 @@ function OnAddonMsg(prefix, msg, channel, sender)
         if dBufferCount >= 500 then wipe(dBuffer); dBufferCount = 0 end
         dBuffer[rev] = b or ""
         dBufferCount = dBufferCount + 1
+      elseif dBuffer[rev] ~= (b or "") then -- 0.62.11: zwei Aenderungen mit derselben Nummer
+        NL.dAlt[rev] = NL.dAlt[rev] or {}
+        if #NL.dAlt[rev] < 10 then table.insert(NL.dAlt[rev], b or "") end
       end
       if not pending then RequestSync() end
+    else
+      NL.MergeD(rev, b) -- 0.62.11: gleichzeitig eingetragen? Was fehlt, ergaenzen
     end
     seenRev = math.max(seenRev, rev)
 
@@ -480,6 +495,7 @@ function OnAddonMsg(prefix, msg, channel, sender)
 
   elseif cmd == "VER" then -- Versionsabfrage (b = "1") bzw. Antwort
     NL.SetVersion(who, a)
+    if not mine and NL.VerNum(a) > NL.VerNum(VERSION) then NL.VerHintSoon() end -- 0.63.0: Hinweis auf die neue Version
     if b == "1" and not mine then NL.AnswerVersion(channel) end
 
   elseif cmd == "ADDREQ" then -- jemand mit Recht "Session leiten" stellt ein Item in unsere Session
@@ -513,7 +529,7 @@ function OnAddonMsg(prefix, msg, channel, sender)
       if target and target ~= "" then NL.syncSentTo[Canon(target)] = GetTime() else lastFullSync = GetTime() end
     end
     if target and target ~= "" and Canon(target) ~= ME then return end -- gezielter Abgleich fuer jemand anderen
-    pending = { from = who, rev = tonumber(a) or 0, force = (b == "1"), coins = {}, hist = {}, sess = {}, wipes = {},
+    pending = { at = time(), newer = (tonumber(a) or 0) > NexLootDB.rev, from = who, rev = tonumber(a) or 0, force = (b == "1"), coins = {}, hist = {}, sess = {}, wipes = {},
       expect = (cmd == "SB") and tonumber(c) or nil, got = {}, count = 0 }
     seenRev = math.max(seenRev, pending.rev)
 
@@ -561,12 +577,7 @@ function OnAddonMsg(prefix, msg, channel, sender)
       lastReq = 0
       C_Timer.After(5, RequestSync)
     else
-      if pending.force or pending.rev > NexLootDB.rev then
-        NexLootDB.coins = pending.coins
-        NexLootDB.history = pending.hist
-        NexLootDB.rev = pending.rev
-        if pending.decay and pending.decay > 0 then NexLootDB.lastDecay = math.max(NexLootDB.lastDecay or 0, pending.decay) end
-      end
+      NL.TakeSync(pending) -- (0.62.11: NexLoot.lua)
       for _, t in ipairs(pending.pl or {}) do NL.AttachPlayers(NexLootDB.history, t) end -- Spielerlisten ergaenzen
       if pending.q then NL.ApplyWipePw(pending.q) end -- Wipe-Passwort (neuer Stand gewinnt)
       if pending.k then NL.ApplyChoicesOp(pending.k) end -- 0.25: Namen/Farben der Auswahl (neuer Stand gewinnt)

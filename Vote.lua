@@ -50,6 +50,15 @@ end
 readyCheckScheduled = false
 function HostCheckReady()
   if session.host ~= ME then return end
+  -- 0.62.11: gerade neu geladen: erst die Antworten holen, die in der Zwischenzeit kamen (SREQ, siehe ApplySnapshot) - hoechstens 10 s
+  local rest = NL.restoredAt and 10 - (GetTime() - NL.restoredAt) or 0
+  if rest > 0 and not TEST.on and IsInGroup() and GetNumGroupMembers and GetNumGroupMembers() > 1 then
+    if not NL.restoreWait then
+      NL.restoreWait = true
+      C_Timer.After(rest + 0.1, function() NL.restoreWait = nil; HostCheckReady() end)
+    end
+    return
+  end
   local now, members = GetTime(), Roster()
   local list, waitFor = {}, nil
   for idx, it in pairs(session.items) do
@@ -301,11 +310,43 @@ function RequestSession(force)
   SSend("SREQ\t" .. (session.host or ""))
 end
 
+-- 0.62.11: Der Stand wird erst gebaut, wenn er wirklich rausgeht (vorher beim Anstehen: was bis dahin passierte, fehlte darin), und
+-- einer nach dem anderen. Endet die Session zwischendurch, geht der Rest nicht mehr raus.
 function SendSnapshot(target)
-  if TEST.on or not session.host or not next(session.items) then return end
+  if TEST.on or not session.host or not next(session.items) or not GroupChannel() then return end
   snapSeen[target] = GetTime()
-  local function S(m) Send(m, "mid") end
-  local pre = "SS\t" .. target .. "\t"
+  for i = #midQueue, 1, -1 do -- (ein aelterer Stand fuer ihn, der noch wartet, ist ueberholt)
+    if midQueue[i].snap == target then table.remove(midQueue, i) end
+  end
+  local h0, sid0 = session.host, session.sid
+  local function Same() return session.host == h0 and session.sid == sid0 and next(session.items) ~= nil end
+  local head = { msg = "SS\t" .. target .. "\t?", tries = 0, snap = target, head = true }
+  head.build = function()
+    if not Same() then return false end
+    for i = #midQueue, 1, -1 do
+      local m = midQueue[i]
+      if m ~= head and m.snap == target then table.remove(midQueue, i) -- (gedrosselt und noch einmal dran: neu bauen)
+      elseif m ~= head and m.snap and not m.head then -- gerade geht ein anderer Stand raus: hinten anstellen
+        midQueue[#midQueue + 1] = head
+        return false
+      end
+    end
+    local first, lines = NL.SnapLines(target)
+    for _, t in ipairs(lines) do
+      midQueue[#midQueue + 1] = { msg = t, tries = 0, snap = target, build = function() return Same() and t or false end }
+    end
+    return first
+  end
+  midQueue[#midQueue + 1] = head
+  if not ticker then
+    ticker = C_Timer.NewTicker(0.25, Pump)
+    Pump()
+  end
+end
+-- -> erste Zeile ("B"), { alle weiteren } - so, wie die Session gerade ist
+function NL.SnapLines(target)
+  local pre, first, out = "SS\t" .. target .. "\t", nil, {}
+  local function S(m) if not first then first = m else out[#out + 1] = m end end
   local names, index, keys = {}, {}, {}
   local function add(n)
     if n and not index[n] then names[#names + 1] = n; index[n] = #names end
@@ -363,17 +404,99 @@ function SendSnapshot(target)
     end
   end
   S(pre .. "E")
+  return first, out
 end
 
+---------------------------------------------------------------
+-- 0.62.11: Der Stand einer Session (SS) braucht bei vielen Items bis zu einer Minute (WoW drosselt Addon-Nachrichten). Was in der
+-- Zeit passiert, ist schneller da und wurde am Ende vom aelteren Stand ueberschrieben: ein neues Item verschwand wieder, Antworten
+-- und Ergebnisse fehlten, das Abstimmungsfenster blieb offen. Jetzt merkt sich NexLoot diese Nachrichten (SnapNote) und wendet sie
+-- danach noch einmal an (SnapEnd). Ein Stand aus einer inzwischen beendeten Session gilt nicht mehr (SnapClosed, sid).
+---------------------------------------------------------------
+NL.SNAP_LATER = { RESP = true, ACK = true, RDY = true, SET = true, RR = true, ROL = true, RES = true, REO = true, OWN = true, CV = true,
+  CVR = true, TP = true }
+function NL.SnapNote(cmd, a, msg, channel, sender)
+  local l = NL.SNAP_LATER[cmd] and channel ~= "GUILD" and snap and snap.later
+  if not l or #l >= 400 or GetTime() - snap.at > 300 then return end
+  local i = (cmd ~= "TP") and tonumber(a) or nil
+  l[#l + 1] = { msg = msg, ch = channel, from = sender, i = i, known = session.host ~= nil and (i == nil or session.items[i] ~= nil) }
+end
+-- Beginn der Uebertragung: false = aus einer Session, die seit der Anfrage beendet wurde
+function NL.SnapFresh(host, sid)
+  local c = NL.snapClosed
+  return not (c and sid and c.sid == sid and c.host == host and c.at >= lastSReq)
+end
+function NL.SnapClosed(who)
+  if snap and (snap.host == who or NL.Has(who, "C")) then
+    NL.snapClosed = { sid = snap.sid, host = snap.host, at = GetTime() }
+    snap = nil
+  end
+  if session.host and (session.host == who or NL.Has(who, "C")) then
+    NL.snapClosed = { sid = session.sid, host = session.host, at = GetTime() }
+  end
+end
+-- bricht die Uebertragung ab (der Absender ist weg): noch einmal fragen, hoechstens dreimal
+function NL.SnapWatch(sn)
+  C_Timer.After(5, function()
+    if snap ~= sn then return end
+    if GetTime() - sn.last < ((sn.host == ME) and 10 or 45) then return NL.SnapWatch(sn) end
+    snap = nil
+    NL.snapTry = (NL.snapTry or 0) + 1
+    if NL.snapTry <= 3 then lastSReq = -1000; RequestSession(true) end
+  end)
+end
+function NL.SnapEnd()
+  NL.snapTry = 0
+  local later = snap and snap.later or {}
+  local kept = ApplySnapshot()
+  if not kept then return end
+  for _, m in ipairs(later) do
+    if not (m.i and kept[m.i]) then
+      NL.quiet = m.known or nil -- (schon beim Eintreffen verarbeitet: nichts noch einmal sagen oder senden)
+      local ok, err = pcall(OnAddonMsg, PREFIX, m.msg, m.ch, m.from)
+      NL.quiet = nil
+      if not ok and geterrorhandler then geterrorhandler()(err) end
+    end
+  end
+end
+-- 0.62.11: Der Host zaehlt die Items durch. Kommt Nr. 5, und Nr. 4 fehlt, haben wir etwas verpasst (Ladebildschirm, gerade
+-- eingeloggt): den Stand holen - bis zu 5 Minuten lang (der Host kann gerade selbst weg sein; kommt er zurueck, meldet er sich mit HI)
+function NL.HasGap()
+  local top = 0
+  for i in pairs(session.items) do if i > top then top = i end end
+  for i = 1, top - 1 do if not session.items[i] then return true end end
+  return false
+end
+function NL.AddGap(idx)
+  if TEST.on or idx <= 1 or session.items[idx - 1] or NL.gapAsk then return end
+  NL.gapAsk = true
+  local tries = 0
+  local function Ask()
+    if not NL.HasGap() or not session.host or session.host == ME or tries >= 10 then NL.gapAsk = nil return end
+    tries = tries + 1
+    if not snap then RequestSession(true) end
+    C_Timer.After(31, Ask) -- (nachfragen geht hoechstens alle 30 s)
+  end
+  C_Timer.After(2, Ask)
+end
+-- -> nil: nicht uebernommen, sonst { [Nr.] = true } mit den Items, die waehrend der Uebertragung neu dazukamen
 function ApplySnapshot()
   local STATE_RANK = { vote = 1, ready = 2, rolled = 3, done = 4 }
   local sn = snap
   snap = nil
   if not sn or not next(sn.items) then return end
   if session.host and session.host ~= sn.host then return end
+  local at, kept = sn.at or GetTime(), {}
+  if session.host and sn.sid and session.sid and sn.sid ~= session.sid then
+    -- 0.62.11: Stand einer anderen Session. Unsere ist neuer als die Anfrage (oder ein Mitglied hilft dem Host aus): weglassen -
+    -- sonst haetten wir das Ende der alten verpasst: neu anfangen
+    if sn.from ~= sn.host or (session.since or 0) >= lastSReq then return end
+    session.host, session.items, session.sid, session.shost, session.prev, session.name = nil, {}, nil, nil, nil, nil
+    session.deadline, session.pauseLeft, session.vt = nil, nil, nil
+  end
   local had = (session.host ~= nil)
   if not session.host then
-    session.host, session.items = sn.host, {}
+    session.host, session.items, session.since, session.snapAt = sn.host, {}, at, at
     session.sid = sn.sid or NL.ResumeSid(sn.host) or NL.NewSid(sn.host)
     session.shost = sn.shost
     session.name = sn.name or NL.SessionName(sn.shost or sn.host, session.sid)
@@ -391,6 +514,7 @@ function ApplySnapshot()
       changed = changed + 1
     elseif authoritative then
       it.requested = cur.requested
+      if cur.sending and it.state == "vote" then it.sending = cur.sending; it.responses[ME] = cur.responses[ME] end -- (0.62.11: eigene Antwort noch unterwegs)
       session.items[idx] = it
       changed = changed + 1
     elseif (STATE_RANK[it.state] or 0) > (STATE_RANK[cur.state] or 0) then
@@ -398,7 +522,8 @@ function ApplySnapshot()
       NL.MergeExtra(cur, it)
       if it.rolls then cur.rolls = it.rolls end
       changed = changed + 1
-    elseif sn.host == ME and cur.state == "vote" and it.state == "vote" then
+    elseif sn.host == ME and (cur.state == "vote" or (cur.state == "ready" and NL.restoredAt and GetTime() - NL.restoredAt < 60))
+      and (it.state == "vote" or it.state == "ready") then -- (0.62.11: auch, wenn die Zeit eben ablief)
       -- wir sind der Host und waren kurz weg: Stimmen aus der Zwischenzeit uebernehmen
       for n, k in pairs(it.responses) do
         if cur.responses[n] ~= k then cur.responses[n] = k; changed = changed + 1 end
@@ -415,16 +540,19 @@ function ApplySnapshot()
     end
   end
   if authoritative then
-    for idx in pairs(session.items) do
-      if not sn.items[idx] then session.items[idx] = nil; changed = changed + 1 end
+    for idx, cur in pairs(session.items) do
+      if not sn.items[idx] then -- (0.62.11: ein Item, das waehrend der Uebertragung dazukam, bleibt)
+        if (cur.posted or 0) >= at then kept[idx] = true else session.items[idx] = nil; changed = changed + 1 end
+      end
     end
-    if sn.paused and sn.left >= 0 then
+    if next(kept) then -- (das neue Item hat die Zeit neu gestartet - die stimmt schon)
+    elseif sn.paused and sn.left >= 0 then
       session.pauseLeft, session.deadline = sn.left, nil
     else
       session.pauseLeft = nil
-      session.deadline = (sn.left >= 0) and (GetTime() + sn.left) or nil
+      session.deadline = (sn.left >= 0) and (at + sn.left) or nil -- (0.62.11: ab dem Beginn der Uebertragung)
     end
-  elseif not session.deadline and not session.pauseLeft and sn.left >= 0 then
+  elseif not had and not session.deadline and not session.pauseLeft and sn.left >= 0 then -- (0.62.11: nur, wenn wir selbst nichts mehr wussten)
     if sn.paused then session.pauseLeft = sn.left else session.deadline = GetTime() + sn.left end
   end
   if sn.vt then session.vt = sn.vt end
@@ -437,7 +565,15 @@ function ApplySnapshot()
       end
     end
   end
-  if changed == 0 then return end
+  if sn.host == ME and not authoritative and changed > 0 and NL.restoredAt then
+    -- 0.62.11: wer sich den Stand schon geholt hat, bevor uns jemand ausgeholfen hat, bekommt ihn noch einmal vollstaendig
+    local t0 = NL.restoredAt
+    NL.restoredAt = nil
+    for who, t in pairs(snapSeen) do
+      if who ~= ME and t >= t0 and UnitOf(who) then C_Timer.After(1, function() SendSnapshot(who) end) end
+    end
+  end
+  if changed == 0 then return kept end
   sel = nil
   if sn.host == ME then
     hostNext = math.max(hostNext, sn.maxIdx)
@@ -457,6 +593,7 @@ function ApplySnapshot()
   Refresh()
   RefreshVote()
   if not had then say("Loot-Session wiederhergestellt.") end
+  return kept
 end
 
 ---------------------------------------------------------------

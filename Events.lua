@@ -210,6 +210,8 @@ ev:SetScript("OnEvent", function(_, event, ...)
     NL.ApplyScales()
     NL.ApplyTheme(true)
     seenRev = NexLootDB.rev
+    NL.dbLogin, NL.loginRev = time(), NexLootDB.rev
+    NL.dbBase = time() -- 0.62.11: unser Stand ist hoechstens so alt wie dieses Einloggen (siehe NL.MergeOp)
     C_ChatInfo.RegisterAddonMessagePrefix(PREFIX)
     NL.ShowMinimapButton(NL.MinimapShown()) -- (0.37.2: schon jetzt, nicht erst beim Einloggen - fuer Knopf-Sammler)
   elseif event == "PLAYER_LOGIN" then
@@ -329,9 +331,10 @@ ev:SetScript("OnEvent", function(_, event, ...)
       C_Timer.After(10, function() if not IsInGroup() and not wasInGroup then NL.RaidAskGroupEnd(true) end end)
     end
     if (event == "PLAYER_ENTERING_WORLD" and (isLogin or isReload)) or (event == "GROUP_ROSTER_UPDATE" and joined) then
-      local force = (event == "GROUP_ROSTER_UPDATE")
-      C_Timer.After(4, function() RequestSession(force) end) -- laufende Loot-Session holen
+      -- 0.62.11: immer nachfragen - auch wenn in den 4 Sekunden schon ein Item kam (dann fehlten alle Items davor)
+      C_Timer.After(4, function() RequestSession(true) end) -- laufende Loot-Session holen
       C_Timer.After(8, function() NL.QueryVersions() end)    -- Versionen der anderen abfragen
+      NL.VerHintSoon(20) -- 0.63.0: neuere Version? (auch aus dem Gemerkten)
     end
     UpdateME()
     C_Timer.After(3, SendIdentityCheck)

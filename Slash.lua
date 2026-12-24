@@ -439,7 +439,7 @@ SlashCmdList["NEXLOOT"] = function(input)
       if not RequireOfficer() then return end
       local i = tonumber(arg:match("^#?(%d+)"))
       if not i or not NexLootDB.history[i] then say("Eintrag nicht gefunden. Nummern stehen in der Historie (#).") return end
-      Commit({ "R," .. i })
+      Commit({ NL.HistRemOp(i) })
       say(T("Eintrag #%d gelöscht.", i))
 
     else

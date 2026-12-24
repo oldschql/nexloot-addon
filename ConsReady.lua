@@ -122,6 +122,16 @@ function NL.RcSetPref(prof, s, id)
   t[SlotKey(s)] = tonumber(id)
   db.pick[prof] = next(t) and t or nil
 end
+local function AmmoFits(id) -- 0.63.0: Pfeile nur fuer Bogen und Armbrust, Kugeln nur fuer Gewehre
+  local want, x = NL.AmmoKind and NL.AmmoKind(), NL.AMMO_BY and NL.AMMO_BY[id]
+  return not (want and x and x.k ~= want)
+end
+-- 0.63.0: steht im Fenster gerade "Munition anlegen"? (dann sagt es der Munitions-Knopf nicht noch einmal)
+function NL.RcHasAmmo()
+  if not (RC.w and RC.w:IsShown()) then return false end
+  for _, r in ipairs(RC.cur or {}) do if r.s and r.s.k == "A" and r.id then return true end end
+  return false
+end
 local function Pick(s, groups, low, pref)
   local hand = (s.k == "W" and 16) or (s.k == "O" and 17) or nil
   local sub
@@ -143,6 +153,7 @@ local function Pick(s, groups, low, pref)
       local has, x = HandWeapon(16)
       h, sb = has and 16 or false, x
     end
+    if c and c.k == "A" and not AmmoFits(id) then h = false end -- 0.63.0
     if h ~= false and Count(id) > 0 and (not h or StoneFits(id, sb)) then
       local o = c and c.g and groups[c.g]
       if o and o ~= id and not low then
@@ -166,7 +177,7 @@ function NL.RcAlt(r)
   for _, id in ipairs(NL.RcCands(r.s)) do
     if id ~= r.id then
       local n = Count(id)
-      if n > 0 and (not r.hand or StoneFits(id, sub)) then out[#out + 1] = NL.ConsName(id) .. " (" .. n .. ")" end
+      if n > 0 and (not r.hand or StoneFits(id, sub)) and AmmoFits(id) then out[#out + 1] = NL.ConsName(id) .. " (" .. n .. ")" end
       if #out >= 5 then break end
     end
   end
@@ -188,13 +199,16 @@ function NL.RcRows()
   for i, c in ipairs(res.cells) do
     local s = c.s
     local req = s.on and true or false
-    if (req and (c.st == "miss" or c.st == "low")) or (not req and (c.st == "off" or c.st == "low")) then
+    if (req and (c.st == "miss" or c.st == "low" or c.swap)) or (not req and (c.st == "off" or c.st == "low")) then -- (0.63.0: swap)
       local low = (c.st == "low") and c.a or nil
       local pref = NL.RcPref(res.prof, s)
       local id, why, hand, blk, other = Pick(s, groups, low, pref)
       local r = { s = s, st = c.st, id = id, why = why, hand = hand, blk = blk, other = other, i = i, food = (s.k == "S"),
                   pref = pref, prof = res.prof, req = req }
       r.show = id or blk or (low and low.id) or s.p or (s.i and s.i[1])
+      if s.k == "A" and not id then -- 0.63.0: keine dabei - Pfeil oder Kugel, je nach Waffe
+        for _, x in ipairs(s.i or {}) do if AmmoFits(x) then r.show = x break end end
+      end
       r.n = id and Count(id) or 0
       if low and low.x then r.min = math.max(0, math.ceil((low.x - unow) / 60)) end
       r.sec = (c.st == "low") and "low" or (id and "miss" or "none")
@@ -251,6 +265,7 @@ local function BtnLabel(r)
   if Busy(r) then return r.food and "isst …" or "…" end
   if r.sec == "low" then return "Erneuern" end
   if r.food then return (NL.lang == "en") and "Eat" or "Essen" end
+  if r.s.k == "A" then return "Anlegen" end -- 0.63.0
   return "Nehmen"
 end
 local function Tip(self)
@@ -266,7 +281,7 @@ local function Tip(self)
   if r.pref then GameTooltip:AddLine(T("Dein Standard: %s", NL.ConsName(r.pref)), 0.75, 0.75, 0.75, true) end -- 0.56.17
   if #NL.RcCands(r.s) > 1 then GameTooltip:AddLine(T("Rechtsklick: anderes Item als Standard"), 0.6, 0.6, 0.7) end
   if r.id then
-    GameTooltip:AddLine(T(r.sec == "low" and "Klick: erneuern" or "Klick: nehmen"), GREEN[1], GREEN[2], GREEN[3])
+    GameTooltip:AddLine(T(r.sec == "low" and "Klick: erneuern" or (r.s.k == "A" and "Klick: anlegen") or "Klick: nehmen"), GREEN[1], GREEN[2], GREEN[3])
   elseif r.why == "stack" then
     GameTooltip:AddLine(T("Erst den anderen Buff entfernen (Rechtsklick auf das Symbol oben rechts)."), 0.75, 0.75, 0.75, true)
   end
@@ -839,7 +854,8 @@ function NL.RcRefresh(place)
   else
     RC.closeAt = nil
     -- (Bereitschaftscheck vorbei, nichts zu klicken - 0.62.9: aber nicht, solange etwas Pflicht ganz fehlt: sonst sah man es nie)
-    if RC.rcDone and act == 0 and not RC.manual and not NL.RcReqMiss(rows) and w:IsShown() then w:Hide() end
+    -- 0.62.11: nur deshalb noch offen ("Bereit" geklickt bzw. selbst gestartet und vorbei): zu, sobald nichts Pflicht mehr ganz fehlt
+    if not RC.manual and not NL.RcReqMiss(rows) and w:IsShown() and (RC.wantClose or (RC.rcDone and act == 0)) then w:Hide() end
   end
   return rows
 end
@@ -859,7 +875,7 @@ function NL.RcOpen(timeLeft, manual, initiator)
   local ok, err = pcall(function()
     if not RC.w then Build() end
     RC.endAt = tonumber(timeLeft) and (GetTime() + tonumber(timeLeft)) or nil
-    RC.closeAt, RC.rcDone, RC.manual = nil, false, manual and true or false
+    RC.closeAt, RC.rcDone, RC.manual, RC.wantClose = nil, false, manual and true or false, nil
     RC.fromRc = (not manual) and tonumber(timeLeft) ~= nil -- 0.56.12: vom Bereitschaftscheck (dann zu bei "Bereit")
     RC.mine = RC.fromRc and MyName(initiator) -- (selbst gestartet: WoW fragt dich nicht)
     local shown = RC.w:IsShown()
@@ -889,9 +905,12 @@ do -- Taschen, Buffs, Waffe aendern sich: neu aufbauen; Kampf beginnt: zu (kurz 
     if e == "READY_CHECK_CONFIRM" then -- 0.56.12: du hast "Bereit" geklickt - zu, auch wenn noch etwas fehlt
       local unit, ready = Plain(a1), Plain(a2)
       -- 0.62.9: fehlt noch etwas Pflicht ganz (z. B. Waffenöl), bleibt es offen - "Bereit" wird oft sofort geklickt
-      if RC.fromRc and not RC.mine and ready == true and unit and UnitIsUnit and UnitIsUnit(unit, "player") and not Combat() and not NL.RcReqMiss(RC.cur) then
-        RC.fromRc = false
-        w:Hide()
+      if RC.fromRc and not RC.mine and ready == true and unit and UnitIsUnit and UnitIsUnit(unit, "player") and not Combat() then
+        if NL.RcReqMiss(RC.cur) then RC.wantClose = true
+        else
+          RC.fromRc = false
+          w:Hide()
+        end
       end
       return
     end
@@ -899,9 +918,12 @@ do -- Taschen, Buffs, Waffe aendern sich: neu aufbauen; Kampf beginnt: zu (kurz 
     if e == "READY_CHECK_FINISHED" then
       RC.endAt, RC.rcDone = nil, true
       if RC.mine and RC.fromRc and not Combat() then -- (0.56.12: selbst gestartet - zu, wenn er vorbei ist)
-        RC.fromRc = false
-        w:Hide()
-        return
+        if NL.RcReqMiss(RC.cur) then RC.wantClose = true -- 0.62.11: wie bei allen anderen - offen, solange etwas Pflicht ganz fehlt
+        else
+          RC.fromRc = false
+          w:Hide()
+          return
+        end
       end
     end
     if soon then return end

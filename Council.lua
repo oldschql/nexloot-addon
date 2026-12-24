@@ -308,6 +308,8 @@ end
 function NL.FlushJoins()
   local q = NexLootDB and type(NexLootDB.joinQ) == "table" and NexLootDB.joinQ
   if not q or TEST.on or not CanEditDB(ME) then return end -- (die Liste bleibt, bis ein Offizier sie eintraegt)
+  -- 0.62.11: gerade eingeloggt: erst den Abgleich abwarten (hoechstens 3 Minuten) - vielleicht hat es laengst jemand eingetragen
+  if NL.reqRev and time() - (NL.dbLogin or 0) < 180 then NL.FlushJoinsSoon(30) return end
   local j, ops = type(NexLootDB.joined) == "table" and NexLootDB.joined or {}, {}
   for n, at in pairs(q) do
     if type(n) == "string" and n ~= "" and not j[n] and tonumber(at) and not n:find("[,;/|+]") then

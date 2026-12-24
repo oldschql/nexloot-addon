@@ -408,7 +408,13 @@ function NL.HostAssign(idx, name, mode)
       C_Timer.After(6, function() NL.SeekDone(idx, it) end)
     end
   end
-  SSend(format("RES\t%d\t%s\t%s\t%s", idx, name, NL.ResultText(p), seek))
+  local res = NL.ResultText(p)
+  if not TEST.on then -- 0.62.11: gleich hier eintragen (nicht erst, wenn die eigene Nachricht zurueckkommt) - sonst war das Item nach einem
+    it.winner, it.result, it.state, it.suggest, it.tie = name, res, "done", nil, nil -- /reload dazwischen noch offen und die Historie doppelt
+    it.unsent = "RES"
+    NL.LogResult(idx, name, res)
+  end
+  SSend(format("RES\t%d\t%s\t%s\t%s", idx, name, res, seek))
   return true
 end
 -- 0.50.1: Hat sich niemand gemeldet, bleibt die Uebergabe wie bisher beim Host (z. B. liegt das Item noch in der Leiche)
@@ -448,7 +454,7 @@ function UndoAward(it)
     -- nach einem Reload des Hosts: Vergabe aus der Historie rekonstruieren
     local h = NexLootDB.history
     for i = #h, 1, -1 do
-      if h[i].id == it.id and h[i].name == it.winner then
+      if h[i].id == it.id and h[i].name == it.winner and (not h[i].s or h[i].s == session.sid) then -- (0.62.11: nur aus dieser Session)
         a = { name = h[i].name, lost = h[i].cost, t = h[i].t }
         break
       end
@@ -462,7 +468,7 @@ function UndoAward(it)
     local h = NexLootDB.history
     for i = #h, 1, -1 do
       if h[i].t == a.t and h[i].name == a.name and h[i].id == it.id then
-        ops[#ops + 1] = "R," .. i
+        ops[#ops + 1] = NL.HistRemOp(i)
         break
       end
     end
@@ -488,7 +494,7 @@ function NL.ReopenOld(key)
       local x = h[i]
       if x.id == it.id and x.name == it.winner and not NL.IsCoinKey(x.key) and (not e or NL.InSession(x, e)) then
         if (x.cost or 0) > 0 then ops[#ops + 1] = format("B,%s,%d", x.name, Coins(x.name) + x.cost) end
-        ops[#ops + 1] = "R," .. i
+        ops[#ops + 1] = NL.HistRemOp(i)
         if not RemovePendingTrade(x.name, x.id, x.t) and x.name ~= ME then
           say(T("|cffff6060Achtung:|r %s wurde evtl. schon an %s gehandelt - bitte selbst klären.", link, x.name))
         end
@@ -549,7 +555,7 @@ function NL.RetroUndo(it, e, ops)
     local x = h[i]
     if x.id == it.id and x.name == w and not NL.IsCoinKey(x.key) and (not e or NL.InSession(x, e)) then
       if (x.cost or 0) > 0 then ops[#ops + 1] = format("B,%s,%d", x.name, Coins(x.name) + x.cost) end
-      ops[#ops + 1] = "R," .. i
+      ops[#ops + 1] = NL.HistRemOp(i)
       -- 0.50.1: offene Uebergabe an den alten Gewinner weg - dann liegt das Item noch bei uns (fuer die neue Zuteilung)
       if x.name == ME or RemovePendingTrade(x.name, x.id, x.t) or RemovePendingTrade(x.name, x.id) then
         it.held = true
@@ -643,6 +649,11 @@ function HostReopen(idx)
   if not TEST.on and not NL.RequireRight("F") then return end
   local wasDone = (it.state == "done")
   if wasDone then UndoAward(it) end
+  if not TEST.on then -- 0.62.11: gleich hier (wie beim Korrigieren) - die Historie ist schon geaendert
+    it.result, it.winner, it.rolls, it.suggest, it.tie, it.votes, it.state = nil, nil, nil, nil, nil, nil, "ready"
+    it.unsent = "REO"
+    NL.LogResult(idx, nil, nil)
+  end
   SSend("REO\t" .. idx)
   if wasDone then -- war schon vergeben: im Chat bekanntgeben
     local _, rlink = GetInfo(it.id)

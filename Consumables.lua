@@ -45,6 +45,9 @@ local pairs, ipairs, type, tostring, tonumber, pcall, math, table, format, wipe,
 --   (0.58.0: use = { [Name] = Zeit } - wer NexLoot in diesem Raid verwendet (CR 1), bis man den Raid verlaesst; shortOff = true:
 --   Pulls unter 20 s zaehlen mit; je Kampf p[Name].pr = Spec beim Pull, pro = Spec von einem Offizier festgelegt, dead = beim
 --   Pull tot)
+--   (0.63.0: Munition ist eine eigene Art der Pflichtliste, "A" - nur fuer Jaeger. Im Stand (CS, CP) steht "A<Item>": was im
+--   Munitionsplatz liegt, "A0": nichts. Aeltere Versionen melden nichts und lesen darueber hinweg - dann ist sie "unbekannt" und fehlt
+--   nicht. Live zaehlt auch, was nur in der Tasche ist (zwischen den Bossen liegt oft die billige drin); beim Pull muss sie anliegen.)
 ---------------------------------------------------------------
 NL.CONS, NL.CONS_AURA, NL.CONS_ENCH, NL.CONS_EAT, NL.CONS_COUNT, NL.CONS_GITEMS = {}, {}, {}, {}, {}, {}
 NL.CONS_VAURA = {} -- (0.56.13: Buffs von Feuer-/Zauberstein & Co. - nur wo kein Flaeschchen/Elixier/Extra denselben hat)
@@ -122,11 +125,14 @@ NL.CONS_GDE = {
   ["Stamina"] = "Ausdauer", ["Shadow Resistance"] = "Schattenwiderstand", ["Physical Damage"] = "Waffenschaden",
   ["Zanza"] = "Zanza", ["Rum"] = "Rum", ["Hit food"] = "Trefferessen",
 }
-NL.CONS_KIND = { F = "Fläschchen", E = "Elixier", S = "Essen", W = "Waffe", O = "Nebenhand", J = "Extra" }
--- Buffs vom Essen (Classic); dazu jedes Buff namens "Satt" / "Well Fed" und was NexLoot beim Essen lernt
-NL.CONS_FOODAURA = { [19705] = true, [19706] = true, [19708] = true, [19709] = true, [19710] = true, [19711] = true,
-  [24799] = true, [24870] = true, [25694] = true, [25941] = true, [18192] = true, [18194] = true, [22730] = true,
-  [25661] = true, [18125] = true, [18141] = true }
+NL.CONS_KIND = { F = "Fläschchen", E = "Elixier", S = "Essen", W = "Waffe", O = "Nebenhand", J = "Extra", A = "Munition" } -- (0.63.0: A)
+-- Buffs vom Essen: alle, die in den Spieldaten von WoW Forever "Well Fed" heissen (0.62.11: vollstaendig), dazu die wenigen mit
+-- eigenem Namen; ausserdem jeder Buff namens "Satt" / "Well Fed" und was NexLoot beim Essen lernt (nur, wenn er wie das Essen heisst)
+NL.CONS_FOODAURA = {}
+for _, id in ipairs({ 19705, 19706, 19708, 19709, 19710, 19711, 24799, 24870, 25694, 25941, 1225778, 1225779, 1225780, 1225782,
+  1248406, 1248420, 1248421, 1248422, 1248688, 1249519, 1249520, 1249521, 1249523, 1249907, 1249926, 1249927, 1283082, 1294007,
+  1302064, 1319310,
+  18125, 18141, 18191, 18192, 18193, 18194, 22730, 23697, 25661 }) do NL.CONS_FOODAURA[id] = true end
 NL.consSt, NL.consVis = {}, {} -- gemeldeter Stand je Spieler (CS) / sichtbare Buffs von Spielern ohne NexLoot (nur Offiziere)
 
 local function Has(list, x)
@@ -165,7 +171,8 @@ function NL.ConsDB()
   if type(c.req) ~= "table" then c.req = {} end
   if type(c.sess) ~= "table" then c.sess = {} end
   if type(c.learn) ~= "table" then c.learn = {} end
-  if not c.v629 then c.v629 = true; c.learn = {} end -- 0.62.9: falsch gelernte Essen-Buffs (fremde Buffs) einmal vergessen
+  -- falsch gelernte Essen-Buffs einmal vergessen (0.62.9: fremde Buffs; 0.62.11: auch eigene, z. B. Seelenstaerke des Priesters)
+  if not c.v6211 then c.v6211 = true; c.v629 = true; c.learn = {} end
   if type(c.stock) ~= "table" then c.stock = {} end -- 0.56.2
   if type(c.warn) ~= "number" or c.warn < 0 or c.warn > 60 then c.warn = 5 end
   if not c.v563 then -- 0.56.3: Rollen aus den Elixier-Plaetzen gespeicherter Listen in eigene Plaetze
@@ -403,10 +410,10 @@ local function ParseList(text)
   local slots = {}
   for _, str in ipairs(Fields(text, "~")) do
     local f = Fields(str, "^")
-    if not ((f[1] or ""):match("^[EJFSWO]$") and #f >= 8) or #slots >= 40 then return nil end
+    if not ((f[1] or ""):match("^[EJFSWOA]$") and #f >= 8) or #slots >= 40 then return nil end
     local s = { k = f[1], g = (f[2] ~= "" and f[2]:sub(1, 60)) or nil, p = tonumber(f[3]), on = f[4] == "1", i = Ids(f[7]) }
     if f[5] == "1" then s.own, s.c = true, Ids(f[8]) end
-    if f[6] ~= "" then s.n = f[6]:sub(1, 60):gsub("[\192-\255][\128-\191]*$", "") end
+    if f[6] ~= "" then s.n = NL.Utf8Cut(f[6], 60) end -- (0.62.11: ein Umlaut am Ende bleibt - "Menü" kam als "Men" an)
     slots[#slots + 1] = s
   end
   return slots
@@ -564,7 +571,7 @@ local function WebSlots(list) -- nil = ungueltig
   local out = {}
   for _, s in ipairs(list) do
     if type(s) ~= "table" or #out >= 40 then return nil end
-    local k = type(s.k) == "string" and s.k:match("^[EJFSWO]$")
+    local k = type(s.k) == "string" and s.k:match("^[EJFSWOA]$")
     if not k then return nil end
     local c = { k = k, p = tonumber(s.p), on = s.on == true, i = WebIds(s.i) }
     if type(s.g) == "string" and s.g ~= "" and #s.g <= 60 and not s.g:find("[~%^,|%c]") then c.g = s.g end
@@ -669,7 +676,7 @@ end
 function NL.ConsCanRemove(s)
   if not s then return false end
   if s.k == "S" or s.k == "W" or s.k == "O" then return #(s.i or {}) > 0 end
-  return (s.k == "E" or s.k == "J" or s.k == "F")
+  return (s.k == "E" or s.k == "J" or s.k == "F" or s.k == "A")
 end
 local function OwnKind(s)
   if not NL.ConsCustom(s) then return end -- (0.56.13: Plaetze der Vorlage behalten ihre Art)
@@ -683,6 +690,7 @@ local function Fits(s, k)
   if s.k == "S" then return k == "S" end
   if s.k == "W" or s.k == "O" then return k == "W" end
   if s.k == "F" then return k == "F" end
+  if s.k == "A" then return k == "A" end -- 0.63.0
   return k == "E" or k == "J" or k == "F" or k == "W"
 end
 -- 0.56.14: Essen, Waffe, Nebenhand, wo jedes zaehlt: ein Item dazu = festlegen ("fest") - dann zaehlen nur noch die Items der
@@ -720,6 +728,7 @@ function NL.ConsAddItem(key, id, idx)
   if not sl then return false, "keine" end
   local k = c.k
   if k == "V" then k = "W" end
+  if k == "A" and NL.CONS_PROF[key or ""] and NL.CONS_PROF[key].c ~= "HUNTER" then return false, "jaeger" end -- 0.63.0
   if idx then
     if not sl[idx] then return false, "keine" end
     if not Fits(sl[idx], k) then return false, "passt", sl[idx] end
@@ -753,6 +762,7 @@ function NL.ConsAddItem(key, id, idx)
     if s.k == k and not NL.ConsCustom(s) then return Into(sl, i, id, true) end
   end
   local s = { k = k, p = id, i = {}, on = true }
+  if k == "A" then s.i, s.own, s.c = { id }, true, { id } end -- 0.63.0: Munition - es zaehlt nur, was hier steht
   sl[#sl + 1] = s
   return true, s, #sl, "neu", false
 end
@@ -1123,6 +1133,11 @@ function NL.ConsHandWeapon(slot)
   if cls ~= nil and cls ~= 2 then return false end
   return true
 end
+function NL.IsHunter() -- 0.63.0
+  if not UnitClass then return false end
+  local _, cls = UnitClass("player")
+  return cls == "HUNTER"
+end
 -- Stein/Oel unter W (Haupthand) / O (Nebenhand), Gift & Co. unter Y / Z. Hat eine Hand nur Gift & Co., steht es auch unter W / O -
 -- so sahen es die Versionen bis 0.58.0 (auch deren Offiziere werten damit richtig aus). Unbekanntes Gift & Co.: id = 0 (zaehlt
 -- nur, wo jedes zaehlt); unbekannter Stein / unbekanntes Oel: id = nil (zaehlt - z. B. neue Steine in WoW Forever).
@@ -1149,6 +1164,11 @@ function NL.ConsScanSelf()
   -- 0.60.3: keine Waffe in der Nebenhand (Zweihandwaffe, Schild, Gegenstand fuer die Schildhand): die Nebenhand zaehlt als drin.
   -- Gemeldet wie ein unbekannter Stein ohne Ablauf ("O") - so werten es auch Offiziere mit aelterer Version richtig aus.
   if not act.O and not act.Z and not NL.ConsHandWeapon(17) then act.O = { k = "O", noW = true } end
+  if NL.IsHunter() and NL.AmmoSlot then -- 0.63.0 (im Kampf nicht lesbar: der letzte bekannte Stand)
+    local id, sec = NL.AmmoSlot()
+    if not sec then NL.consAmmo = tonumber(id) or 0 end
+    if NL.consAmmo then act.A = { k = "A", id = NL.consAmmo } end
+  end
   return act, readable
 end
 
@@ -1165,7 +1185,11 @@ function NL.ConsStatusMsg(act)
   act = act or NL.ConsScanSelf()
   local unow, keys, parts = time(), {}, {}
   for k in pairs(act) do keys[#keys + 1] = k end
-  table.sort(keys, function(a, b) return tostring(a) < tostring(b) end)
+  table.sort(keys, function(a, b) -- (0.62.11: Essen und Waffe zuerst - wird der Text zu lang, faellt hinten etwas weg)
+    local la, lb = type(a) == "string", type(b) == "string"
+    if la ~= lb then return la end
+    return tostring(a) < tostring(b)
+  end)
   for _, k in ipairs(keys) do
     local a = act[k]
     parts[#parts + 1] = KeyOf(k, a) .. ":" .. (a.x and tostring(math.max(0, math.ceil((a.x - unow) / 60))) or "")
@@ -1241,7 +1265,7 @@ end
 -- NexLootDB.cons.stock je Art (nur Pflicht-Plaetze).
 ---------------------------------------------------------------
 NL.CONS_STOCK_KINDS = { "F", "E", "S", "W", "J" }
-NL.CONS_STOCK_DEF = { F = 2, E = 3, S = 5, W = 3, J = 2 }
+NL.CONS_STOCK_DEF = { F = 2, E = 3, S = 5, W = 3, J = 2, A = 200 } -- (0.63.0: Munition fest unter 200 Stueck)
 NL.consBag, NL.consBagPend = {}, {} -- gemeldeter Vorrat je Spieler { at, c = { [Item] = Anzahl } } / noch nicht ganz angekommen
 function NL.ConsStockNeed(k)
   if k == "O" then k = "W" end
@@ -1255,9 +1279,12 @@ NL.consMyBag, NL.consMyBagAt, NL.consBagDirty = nil, -1000, true
 function NL.ConsBagScan()
   if NL.consMyBag and not NL.consBagDirty and GetTime() - NL.consMyBagAt < 30 then return NL.consMyBag end
   local t = {}
-  for id in pairs(NL.CONS) do
-    local n = Count(id)
-    if n > 0 then t[id] = n end
+  local hunter = NL.IsHunter()
+  for id, c in pairs(NL.CONS) do
+    if c.k ~= "A" or hunter then
+      local n = Count(id)
+      if n > 0 then t[id] = n end
+    end
   end
   NL.consMyBag, NL.consMyBagAt, NL.consBagDirty = t, GetTime(), false
   return t
@@ -1285,7 +1312,7 @@ function NL.ConsBagMsgs(bag, seq)
   table.sort(ids)
   local parts, cur, len = {}, {}, 0
   for _, id in ipairs(ids) do
-    local x = id .. ":" .. math.min(bag[id], 999)
+    local x = id .. ":" .. math.min(bag[id], (NL.CONS[id] and NL.CONS[id].k == "A") and 9999 or 999)
     if len + #x > 200 and #cur > 0 then
       parts[#parts + 1] = table.concat(cur, ",")
       cur, len = {}, 0
@@ -1312,7 +1339,10 @@ function NL.ConsBagSend(force, now)
   if TEST and TEST.on then return false end
   if InCombatLockdown and InCombatLockdown() then return false end -- (nach dem Kampf: PLAYER_REGEN_ENABLED)
   if force or now then NL.consBagDirty = true end -- (Nachfrage, Bereitschaftscheck: frisch zaehlen)
-  local bag = NL.ConsBagScan()
+  local bag = {}
+  for id, n in pairs(NL.ConsBagScan()) do -- (0.63.0: Munition auf 100 gerundet - sonst waere nach jedem Kampf etwas zu melden)
+    bag[id] = (NL.CONS[id].k == "A" and n > 100) and math.floor(n / 100) * 100 or n
+  end
   if not force and SameBag(bag, NL.consBagLast) then return false end
   if not force and not now and GetTime() - NL.consBagAt < 30 then
     if not NL.consBagWait then
@@ -1571,10 +1601,14 @@ function NL.ConsSample()
     end
   end
   f.alive = f.alive + 1
-  for k in pairs(act) do f.secs[k] = (f.secs[k] or 0) + 1 end
+  if f.n <= 15 and f.pull and f.pull.A and act.A then -- 0.63.0: wechselt der Jaeger kurz nach dem Pull auf bessere Munition, zaehlt die
+    local x, y = NL.AMMO_BY[act.A.id or 0], NL.AMMO_BY[f.pull.A.id or 0]
+    if x and (not y or x.d > y.d) then f.pull.A = act.A end
+  end
+  for k in pairs(act) do if k ~= "A" then f.secs[k] = (f.secs[k] or 0) + 1 end end
   if f.pull and not f.dd then -- 0.57.0: lief ein Buff vom Pull im Kampf aus? (3 s am Stueck weg)
     for k in pairs(f.pull) do
-      if not f.gone[k] then
+      if not f.gone[k] and k ~= "A" then
         if act[k] then
           f.away[k] = nil
         else
@@ -1604,9 +1638,10 @@ function NL.ConsFightEnd(enc, name, success)
   local rec = { e = f.enc, n = f.name or Plain(name), t = f.t0, d = time() - f.t0, ok = (Plain(success) == 1 or Plain(success) == true) or nil,
     a = f.alive, s = f.secs, u = used }
   rec.st, rec.pk, rec.go = f.st0, NL.ConsPullKeys(f.pull), NL.ConsGoneKeys(f.gone, f.pull) -- 0.57.0
+  rec.am = f.pull and f.pull.A and KeyOf("A", f.pull.A) or nil -- 0.63.0: Munition beim Pull
   rec.at, rec.pr, rec.dead = f.t0, f.pr, f.d0 -- 0.58.0: Pull-Zeitpunkt, Spec, beim Pull tot
   rec.i, rec.iid = f.inm, f.iid -- 0.61.0
-  if f.d0 then rec.pk, rec.go = "", "" end
+  if f.d0 then rec.pk, rec.go, rec.am = "", "", nil end
   NL.ConsStore(ME, rec)
   NL.ConsSendPull(rec) -- 0.57.0: zuerst der Stand beim Pull
   NL.ConsSendUptime(rec)
@@ -1617,11 +1652,19 @@ function NL.ConsFightEnd(enc, name, success)
 end
 -- 0.58.0: frei gelassen (Geist) oder Gebiet gewechselt, waehrend der Kampf noch offen ist: gleich melden (das Ende des Kampfs
 -- bekommt man dann oft nicht mehr mit - bis 0.57 kam die Meldung erst beim naechsten Pull)
+-- 0.62.11: IsEncounterInProgress heisst in WoW Forever C_InstanceEncounter.IsEncounterInProgress. Mit dem alten Namen galt der Kampf immer
+-- als vorbei: wer mitten im Kampf wiederbelebt wurde, bei dem endete die Aufzeichnung in dem Moment.
+function NL.EncounterOn()
+  local f = (C_InstanceEncounter and C_InstanceEncounter.IsEncounterInProgress) or IsEncounterInProgress
+  if not f then return false end
+  local ok, v = pcall(f)
+  return ok and Plain(v) and true or false
+end
 function NL.ConsFightGone()
   local f = NL.consFight
   if not f then return end
   local ghost = UnitIsGhost and Plain(UnitIsGhost("player"))
-  if ghost or not (IsEncounterInProgress and Plain(IsEncounterInProgress())) then NL.ConsFightEnd() end
+  if ghost or not NL.EncounterOn() then NL.ConsFightEnd() end
 end
 -- 0.57.0: Stand beim Pull und was im Kampf auslief (CP)
 -- 0.61.0: dahinter Dauer des Kampfs, Instanz-ID und "r" = nachgereicht (auf Nachfrage, CN). Aeltere Versionen lesen nur bis zum 10. Feld.
@@ -1631,9 +1674,10 @@ function NL.ConsSendPull(rec, re)
   local go = {}
   for x in tostring(rec.go or ""):gmatch("[^,]+") do go[#go + 1] = x end
   local tail = "\t" .. math.max(0, math.floor(tonumber(rec.d) or 0)) .. "\t" .. (tonumber(rec.iid) or "") .. "\t" .. (re and "r" or "")
+  local am = (type(rec.am) == "string" and rec.am ~= "") and rec.am or nil -- 0.63.0 (aeltere Versionen lesen darueber hinweg)
   local function Build()
     return "CP\t1\t" .. (rec.e or 0) .. "\t" .. math.max(0, time() - (rec.t or time())) .. "\t" .. (rec.a or 0) .. "\t" ..
-      tostring(rec.pk or "") .. "\t" .. table.concat(go, ",") .. "\t" .. NL.Utf8Cut(NL.SuEnc(rec.n or ""), 40) ..
+      tostring(rec.pk or "") .. (am and (((rec.pk or "") ~= "" and "," or "") .. am) or "") .. "\t" .. table.concat(go, ",") .. "\t" .. NL.Utf8Cut(NL.SuEnc(rec.n or ""), 40) ..
       "\t" .. tostring(rec.pr or "") .. "\t" .. (rec.dead and "1" or "") .. tail -- 0.58.0: Spec beim Pull, beim Pull tot
   end
   local msg = Build()
@@ -1641,6 +1685,7 @@ function NL.ConsSendPull(rec, re)
     table.remove(go)
     msg = Build()
   end
+  if #msg > 250 and am then am = nil; msg = Build() end
   if #msg > 250 then return end -- (sehr viele Buffs - dann nur CU, ungefaehr)
   -- 0.60.1: nicht mehr hinter der Loot-Abstimmung (mid statt low), und „seit dem Pull“ erst beim Senden - vorher kam die Meldung
   -- nach einer langen Abstimmung zu spaet an (zaehlte als eigener Kampf) oder ging im naechsten Bosskampf verloren
@@ -1738,7 +1783,7 @@ function NL.ConsStore(who, rec)
   if rec.st and not b.st then b.st = rec.st end -- 0.57.0
   local p = type(b.p[who]) == "table" and b.p[who] or {} -- 0.57.0: zusammen mit dem Stand beim Pull (CP), egal was zuerst kommt
   p.a, p.s, p.u = rec.a, rec.s or {}, rec.u or {}
-  if rec.pk then p.pk, p.go = rec.pk, rec.go end
+  if rec.pk then p.pk, p.go, p.am = rec.pk, rec.go, rec.am end -- (0.63.0: am)
   if rec.pr and NL.CONS_PROF[rec.pr] then p.pr = rec.pr end -- 0.58.0
   if rec.dead then p.dead = true end
   b.p[who] = p
@@ -1756,7 +1801,7 @@ function NL.ConsStorePull(who, rec)
   if rec.i and not b.i then b.i = rec.i end -- 0.61.0: Instanz je Bosskampf
   if rec.iid and not b.iid then b.iid = rec.iid end
   local p = type(b.p[who]) == "table" and b.p[who] or {}
-  p.pk, p.go = rec.pk, rec.go
+  p.pk, p.go, p.am = rec.pk, rec.go, rec.am -- (0.63.0: am)
   if not p.a then p.a = rec.a end
   if rec.pr and NL.CONS_PROF[rec.pr] then p.pr = rec.pr end -- 0.58.0: Spec beim Pull
   p.dead = rec.dead or nil
@@ -1775,10 +1820,10 @@ end
 local function ParseAct(list, unow)
   local act = {}
   for _, x in ipairs(NL.Split(list or "", ",")) do
-    local key, m = x:match("^([%dSWOYZ]%d*):(%d*)$")
+    local key, m = x:match("^([%dSWOYZA]%d*):(%d*)$")
     if key then
       local xp = (m ~= "") and (unow + tonumber(m) * 60) or nil
-      local L, id = key:match("^([SWOYZ])(%d*)$")
+      local L, id = key:match("^([SWOYZA])(%d*)$")
       if L then
         act[L] = { id = tonumber(id), x = xp, k = L }
       else
@@ -1830,11 +1875,13 @@ function NL.ConsOnPull(who, mine, msg)
   local ago = math.max(0, tonumber(f[4]) or 0)
   local dur = tonumber(f[11]) -- 0.61.0: Dauer des Kampfs, Instanz
   local inm, iid = NL.ConsInstName(f[12])
-  local pk, go = {}, {}
-  for x in tostring(f[6] or ""):gmatch("[^,]+") do if x:match("^[%dSWOYZ]%d*$") then pk[#pk + 1] = x end end
+  local pk, go, am = {}, {}, nil
+  for x in tostring(f[6] or ""):gmatch("[^,]+") do
+    if x:match("^A%d+$") then am = x elseif x:match("^[%dSWOYZ]%d*$") then pk[#pk + 1] = x end -- (0.63.0: Munition fuer sich)
+  end
   for x in tostring(f[7] or ""):gmatch("[^,]+") do if x:match("^[%dSWOYZ]%d*:%d+$") then go[#go + 1] = x end end
   NL.ConsStorePull(who, { e = tonumber(f[3]) or 0, d = (dur and dur > 0) and dur or ago, t = time() - ago, at = time() - ago, a = tonumber(f[5]) or 0,
-    pk = table.concat(pk, ","), go = table.concat(go, ","), n = NL.SuDec(f[8] or ""), pr = NL.CONS_PROF[f[9] or ""] and f[9] or nil,
+    pk = table.concat(pk, ","), am = am, go = table.concat(go, ","), n = NL.SuDec(f[8] or ""), pr = NL.CONS_PROF[f[9] or ""] and f[9] or nil,
     dead = (f[10] == "1") or nil, i = inm, iid = iid }) -- 0.58.0 (0.61.0: Dauer, Instanz)
   if NL.ConsRefreshSoon then NL.ConsRefreshSoon() end
 end
@@ -1902,7 +1949,7 @@ function NL.ConsFindFight(e, at, who)
 end
 function NL.ConsAskRun(q)
   if not (NexLootDB and IsInRaid and IsInRaid()) or not NL.ConsCanView() or not NL.ConsTrackOn() then return end
-  if (IsEncounterInProgress and Plain(IsEncounterInProgress())) or NL.consFight then -- (Bosskampf: danach)
+  if NL.EncounterOn() or NL.consFight then -- (Bosskampf: danach)
     q.wait = (q.wait or 0) + 1
     if q.wait <= 120 then C_Timer.After(10, function() pcall(NL.ConsAskRun, q) end) end
     return
@@ -1969,7 +2016,7 @@ function NL.ConsOnAsk(who, mine, msg)
   if last and (last.n >= 3 or time() - last.at < 45) then return end
   NL.consResent[key] = { n = (last and last.n or 0) + 1, at = time() }
   local p = b.p[ME]
-  local rec = { e = b.e, n = b.n, t = b.t, d = b.d, ok = b.ok, a = p.a, s = p.s, u = p.u, pk = p.pk, go = p.go, pr = p.pr, dead = p.dead, iid = b.iid }
+  local rec = { e = b.e, n = b.n, t = b.t, d = b.d, ok = b.ok, a = p.a, s = p.s, u = p.u, pk = p.pk, am = p.am, go = p.go, pr = p.pr, dead = p.dead, iid = b.iid }
   C_Timer.After(math.random(0, 20) / 10, function()
     NL.ConsSendPull(rec, true)
     NL.ConsSendUptime(rec, true)
@@ -2004,6 +2051,7 @@ end
 ---------------------------------------------------------------
 function NL.ConsSlotMatch(s, act)
   if not act then return nil end
+  if s.k == "A" then return (act.A and (act.A.id or 0) > 0 and Has(s.i, act.A.id)) and act.A or nil end -- 0.63.0: was anliegt
   if s.k == "S" then return act.S end -- 0.58.1: jedes Essen (Satt) zaehlt wieder - die Items des Platzes sind nur der Vorschlag
   if s.k == "W" or s.k == "O" then
     -- 0.58.1: auf dieser Hand Stein/Oel (W/O) oder Gift & Co. (Y/Z): wo jedes zaehlt, irgendeins - sonst eins aus der Liste
@@ -2036,6 +2084,25 @@ function NL.ConsSlotMatch(s, act)
     if a and (not best or (a.x or 1e12) > (best.x or 1e12)) then best = a end
   end
   return best
+end
+-- 0.63.0: steht in der Liste nichts fuer die Waffe dieses Jaegers (z. B. nur Pfeile, und er hat ein Gewehr)? Dann zaehlt der Platz nicht
+function NL.ConsAmmoNA(s, act)
+  local t = act and act.A and NL.AmmoType(act.A.id)
+  if not t then return false end
+  for _, id in ipairs(s.i or {}) do if NL.AmmoType(id) == t then return false end end
+  return true
+end
+-- 0.63.0: Munition live: was anliegt, sonst was in der Tasche ist (zweites Ergebnis true: dabei, aber nicht angelegt; drittes true:
+-- unbekannt, aeltere Version). kind = nur Pfeile ("A") oder Kugeln ("B") - die eigene Waffe
+function NL.ConsAmmoState(s, act, bag, kind)
+  local a = NL.ConsSlotMatch(s, act)
+  if a then return a end
+  if NL.ConsAmmoNA(s, act) then return nil, false, true end
+  for _, id in ipairs(s.i or {}) do
+    local x = NL.AMMO_BY and NL.AMMO_BY[id]
+    if bag and (tonumber(bag[id]) or 0) > 0 and not (kind and x and x.k ~= kind) then return { k = "A", id = id }, true end
+  end
+  return nil, false, act ~= nil and act.A == nil
 end
 local function SlotSecs(s, sec)
   if s.k == "S" or s.k == "W" or s.k == "O" then return sec[s.k] or 0 end
@@ -2079,9 +2146,10 @@ function NL.ConsPullState(act, ok)
   for k, a in pairs(src) do if not (a.x and a.x <= unow) then out[k] = a end end
   return out
 end
+-- (0.63.0: ohne die Munition - Companion App bis 1.22.2 und Datenbank davor verwerfen sonst die ganze Liste)
 function NL.ConsPullKeys(pull)
   local l = {}
-  for k, a in pairs(pull or {}) do l[#l + 1] = KeyOf(k, a) end
+  for k, a in pairs(pull or {}) do if k ~= "A" then l[#l + 1] = KeyOf(k, a) end end
   table.sort(l)
   return table.concat(l, ",")
 end
@@ -2100,12 +2168,15 @@ function NL.ConsFightEval(p, slots)
   end
   local ev = { m = {}, x = {}, q = #req } -- (0.61.0: q = so viele Pflicht-Plaetze - fuer die Quote in der Discord-Zusammenfassung)
   if type(p.pk) == "string" then
-    local act = ParseAct((p.pk:gsub("([^,]+)", "%1:")), time())
+    local pk = p.pk .. ((type(p.am) == "string" and p.am ~= "") and ("," .. p.am) or "") -- (0.63.0: Munition steht fuer sich)
+    local act = ParseAct((pk:gsub("([^,]+)", "%1:")), time())
     local go = {}
     for k, v in tostring(p.go or ""):gmatch("([%dSWOYZ]+):(%d+)") do go[tonumber(k) or k] = tonumber(v) end
     for _, s in ipairs(req) do
       local a = NL.ConsSlotMatch(s, act)
-      if not a then
+      if s.k == "A" and not a and (not act.A or NL.ConsAmmoNA(s, act)) then
+        ev.q = ev.q - 1 -- 0.63.0: Munition nicht gemeldet (aeltere Version) oder nichts fuer seine Waffe in der Liste: zaehlt nicht
+      elseif not a then
         ev.m[#ev.m + 1] = NL.ConsSlotDesc(s)
       else
         local key = (a.k == "S" or a.k == "W" or a.k == "O" or a.k == "Y" or a.k == "Z") and a.k or a.id
@@ -2114,7 +2185,9 @@ function NL.ConsFightEval(p, slots)
     end
   elseif type(p.s) == "table" and (tonumber(p.a) or 0) > 0 then -- (aeltere Version ohne Stand beim Pull: fehlte den ganzen Kampf)
     ev.ap = true
-    for _, s in ipairs(req) do if SlotSecs(s, p.s) == 0 then ev.m[#ev.m + 1] = NL.ConsSlotDesc(s) end end
+    for _, s in ipairs(req) do
+      if s.k == "A" then ev.q = ev.q - 1 elseif SlotSecs(s, p.s) == 0 then ev.m[#ev.m + 1] = NL.ConsSlotDesc(s) end
+    end
   else
     return nil
   end
@@ -2392,19 +2465,24 @@ function NL.ConsEval(name)
   res.bag = (bg and bg.c) or (st and st.bag) or nil
   res.bagFull = bg ~= nil
   for _, s in ipairs(slots) do
-    local a = NL.ConsSlotMatch(s, act)
+    local a, swap, unk
+    if s.k == "A" then -- 0.63.0
+      a, swap, unk = NL.ConsAmmoState(s, act, res.bag, name == ME and NL.AmmoKind and NL.AmmoKind() or nil)
+      if not a and not res.bagFull then unk = true end -- (Vorrat noch nicht gemeldet: vielleicht ist die gute in der Tasche)
+    else a = NL.ConsSlotMatch(s, act) end
     if a and a.x and a.x <= unow then a = nil end
     local state
     if not act then
       state = "unk"
     elseif a then
       state = (a.x and a.x - unow < warn * 60) and "low" or "ok"
-    elseif (s.k == "W" or s.k == "O") and not st then
+    elseif unk or ((s.k == "W" or s.k == "O") and not st) then
       state = s.on and "unk" or "off"
     else
       state = s.on and "miss" or "off"
     end
     if s.on then
+      if swap then res.swap = (res.swap or 0) + 1 end -- 0.63.0
       if state == "miss" then
         res.miss = res.miss + 1
         res.missing[#res.missing + 1] = s
@@ -2423,7 +2501,7 @@ function NL.ConsEval(name)
         res.shorts[#res.shorts + 1] = { s = s, n = nb, need = need }
       end
     end
-    res.cells[#res.cells + 1] = { s = s, a = a, st = state, n = nb, short = short }
+    res.cells[#res.cells + 1] = { s = s, a = a, st = state, n = nb, short = short, swap = swap or nil } -- (swap: dabei, nicht angelegt)
   end
   res.fs = NL.ConsFightsOf(name) -- 0.57.0: Bosskaempfe heute (statt Uptime)
   local sess = NL.ConsSession(false)
@@ -2519,8 +2597,8 @@ function NL.ConsSelfReport()
     if c.s.on or c.a then
       local tx
       if c.st == "ok" or c.st == "low" then
-        tx = (c.a.x and T("noch %d Min.", math.max(0, math.ceil((c.a.x - unow) / 60))) or T("drin"))
-        if c.st == "low" then tx = "|cffffa026" .. tx .. "|r" else tx = "|cff4ccf6a" .. tx .. "|r" end
+        tx = (c.a.x and T("noch %d Min.", math.max(0, math.ceil((c.a.x - unow) / 60))) or T(c.s.k ~= "A" and "drin" or (c.swap and "nicht angelegt" or "angelegt")))
+        if c.st == "low" or c.swap then tx = "|cffffa026" .. tx .. "|r" else tx = "|cff4ccf6a" .. tx .. "|r" end
       elseif c.st == "miss" then
         tx = "|cffff6a6a" .. T("fehlt") .. "|r"
       else
@@ -2564,7 +2642,9 @@ function NL.ConsDebug()
 end
 
 ---------------------------------------------------------------
--- Essen lernen: isst man ein bekanntes Essen, ist der neue lange Buff in den naechsten 40 Sekunden sein "Satt"
+-- Essen lernen: isst man ein bekanntes Essen, gehoert der neue "Satt"-Buff in den naechsten 40 Sekunden zu diesem Item.
+-- 0.62.11: gelernt wird nur ein Buff, der sicher vom Essen ist (heisst "Satt", steht in der Liste oder heisst wie das Essen). Bis
+-- 0.62.10 galt jeder neue lange Buff von dir selbst - segnete sich ein Priester beim Essen, zaehlte ab da Seelenstaerke als Essen.
 ---------------------------------------------------------------
 NL.consEat = nil
 local function AuraIds()
@@ -2610,10 +2690,9 @@ function NL.ConsLearnCheck()
   for i = 1, 40 do
     local name, sid, exp, src = AuraAt("player", i)
     if not name then break end
-    sid, exp, src = Plain(sid), Plain(exp), Plain(src)
-    -- 0.62.9: nur ein Buff von dir selbst - sonst wurde z. B. Seelenstärke eines Priesters, die beim Essen kam, als "Essen" gelernt
-    -- (danach zaehlte jedes Mal mit diesem Buff das Essen als da)
-    if sid and src == "player" and not e.before[sid] and not NL.CONS_AURA[sid] and sid ~= NL.CONS[e.id].b and type(exp) == "number" and exp - now >= 240 then
+    sid, exp, src, name = Plain(sid), Plain(exp), Plain(src), Plain(name)
+    local food = sid and (NL.CONS_FOODAURA[sid] or (type(name) == "string" and (WellFed()[name] or name == NL.RecipeName("i" .. e.id))))
+    if food and (src == nil or src == "player") and not e.before[sid] and not NL.CONS_AURA[sid] and sid ~= NL.CONS[e.id].b and type(exp) == "number" and exp - now >= 240 then
       local db = NL.ConsDB()
       if db then db.learn[sid] = e.id end
       NL.consEat = nil
@@ -2737,10 +2816,12 @@ function NL.ConsReadyCheckSelf(timeLeft, initiator)
   if not (NexLootDB and NL.ConsRcMeOn() and IsInRaid and IsInRaid()) or NL.ConsQuiet() then return end -- (0.56.15)
   local res = NL.ConsEval(ME)
   MarkLows(res)
-  if res.miss == 0 and res.low == 0 then return end
+  local swap = (res.swap or 0) > 0 and not (NL.AmmoAuto and NL.AmmoAuto()) -- 0.63.0: Boss-Munition dabei, aber nicht angelegt
+  if res.miss == 0 and res.low == 0 and not swap then return end
   local parts = {}
   if res.miss > 0 then parts[#parts + 1] = T("Dir fehlt: %s.", NL.ConsMissText(res)) end
   if res.low > 0 then parts[#parts + 1] = T("Läuft bald ab: %s.", NL.ConsLowText(res)) end
+  if swap then parts[#parts + 1] = T("Boss-Munition nicht angelegt.") end
   -- 0.56.10: ein Fenster statt des Textes in der Mitte (ein Klick nimmt das Item, ConsReady.lua); die Zeile im Chat bleibt.
   -- Im Kampf geht ein Fenster mit sicheren Knoepfen nicht auf - dann wie bisher.
   local text = table.concat(parts, " ")

@@ -5,7 +5,9 @@
 -- Beim Bereitschaftscheck: liegt noch Trash-Munition drin und ist Boss-Munition in der Tasche, blinkt der Knopf (Hinweis im
 -- Chat). Automatisch (aus bis zum Einschalten): beim Bereitschaftscheck auf Boss-Munition, nach dem Bosskampf zurueck auf
 -- Trash-Munition (erst nach dem Kampf - im Kampf wechselt NexLoot nie, das kann das Spiel blockieren).
--- Gewechselt wird mit EquipItemByName (wie /equip). Gespeichert: NexLootDB.ammo = { boss, trash, auto, hide, pos }.
+-- Gewechselt wird mit C_Item.EquipItemByName (wie /equip). Gespeichert: NexLootDB.ammo = { boss, trash, auto, hide, pos }.
+-- 0.62.11: WoW Forever hat die alten Namen (GetItemInfoInstant, GetItemCount, GetItemInfo, GetItemIcon, EquipItemByName) nicht mehr,
+-- nur noch C_Item. Bis 0.62.10 fragte der Knopf die alten: er zaehlte nichts in der Tasche, und der Klick wechselte nichts.
 -- (Teil der NexLoot-Dateien, Reihenfolge in NexLoot.toc. Gemeinsame Umgebung: siehe NexLoot.lua)
 local _, ns = ...
 setfenv(1, ns.E)
@@ -32,7 +34,14 @@ NL.AMMO = {
 local AMMO_BY = {}
 for _, a in ipairs(NL.AMMO) do AMMO_BY[a.id] = a end
 NL.AMMO_BY = AMMO_BY
+-- 0.63.0: Pfeil ("A") oder Kugel ("B")? Auch einfache Munition vom Haendler. Unbekannt: nil
+local PLAIN = { A = { 2512, 2515, 3029, 3030, 3031, 3464 }, B = { 2516, 2519, 3032, 3033, 3034, 3465, 4960, 5568, 8067, 8068, 8069 } }
+local AMMO_K = {}
+for k, l in pairs(PLAIN) do for _, id in ipairs(l) do AMMO_K[id] = k end end
+for id, a in pairs(AMMO_BY) do AMMO_K[id] = a.k end
+function NL.AmmoType(id) return id and AMMO_K[id] or nil end
 
+local function ItemFn(name) return (C_Item and C_Item[name]) or _G[name] end -- 0.62.11
 local function Hunter()
   if not UnitClass then return false end
   local _, cls = UnitClass("player")
@@ -48,26 +57,31 @@ end
 function NL.AmmoKind()
   local id = GetInventoryItemID and GetInventoryItemID("player", 18)
   if not id then return nil end
-  local sub
-  if GetItemInfoInstant then sub = select(7, GetItemInfoInstant(id)) end
+  local f, sub = ItemFn("GetItemInfoInstant"), nil
+  if f then sub = tonumber((select(8, pcall(f, id)))) end
   if sub == 2 or sub == 18 then return "A" end -- Bogen, Armbrust
   if sub == 3 then return "B" end -- Gewehr
   return nil
 end
 function NL.AmmoCount(id)
   if not id then return 0 end
-  local n = GetItemCount and GetItemCount(id) or 0
-  return tonumber(n) or 0
+  local f = ItemFn("GetItemCount")
+  if not f then return 0 end
+  local ok, n = pcall(f, id)
+  return ok and tonumber(Plain(n)) or 0
 end
 local AMMO_SLOT = (type(INVSLOT_AMMO) == "number") and INVSLOT_AMMO or 0
-function NL.AmmoNow()
-  if not GetInventoryItemID then return nil end
+function NL.AmmoSlot() -- 0.63.0: Item im Munitionsplatz (nil: leer), gerade nicht lesbar?
+  if not GetInventoryItemID then return nil, true end
   local ok, id = pcall(GetInventoryItemID, "player", AMMO_SLOT)
-  return ok and id or nil
+  if not ok then return nil, true end
+  return Plain(id), id ~= nil and Plain(id) == nil
 end
+function NL.AmmoNow() return (NL.AmmoSlot()) end
 local function Name(id)
-  local n = id and GetItemInfo and GetItemInfo(id)
-  return n or (id and ("#" .. id)) or "?"
+  if not id then return "?" end
+  local n = NL.RecipeName and NL.RecipeName("i" .. id) -- (fordert die Item-Daten an, wenn das Spiel sie noch nicht hat)
+  return n or ("#" .. id)
 end
 NL.AmmoName = Name
 -- die Sorten dieser Art, die du dabei hast, die beste zuerst
@@ -93,8 +107,9 @@ function NL.AmmoEquip(id)
   if NL.AmmoNow() == id then return true end
   if Combat() then return false, "combat" end
   if NL.AmmoCount(id) <= 0 then return false, "bag" end
-  if not EquipItemByName then return false, "api" end
-  local ok = pcall(EquipItemByName, id)
+  local f = ItemFn("EquipItemByName")
+  if not f then return false, "api" end
+  local ok = pcall(f, id)
   if not ok then return false, "api" end
   return true
 end
@@ -102,6 +117,7 @@ local function SayWhy(id, why)
   if why == "combat" then say(T("Munition: im Kampf wechselt NexLoot nicht - nach dem Kampf noch einmal klicken."))
   elseif why == "bag" then say(T("Munition: %s hast du nicht dabei.", Name(id)))
   elseif why == "none" then say(T("Munition: keine passende Munition in der Tasche (Bogen/Armbrust: Pfeile, Gewehr: Kugeln)."))
+  elseif why == "one" then say(T("Munition: du hast nur eine Sorte dabei (%s) - zum Wechseln brauchst du eine zweite.", Name(id)))
   else say(T("Munition: Wechseln ging nicht - bitte von Hand (Rechtsklick auf die Munition in der Tasche).")) end
 end
 function NL.AmmoSwitch(role)
@@ -114,8 +130,9 @@ function NL.AmmoSwitch(role)
   return ok
 end
 function NL.AmmoToggle()
-  local boss = NL.AmmoFor("boss")
-  NL.AmmoSwitch((NL.AmmoNow() == boss and boss ~= NL.AmmoFor("trash")) and "trash" or "boss")
+  local boss, trash = NL.AmmoFor("boss"), NL.AmmoFor("trash")
+  if boss and boss == trash and NL.AmmoNow() == boss then return SayWhy(boss, "one") end -- 0.62.11: sonst tat der Klick scheinbar nichts
+  NL.AmmoSwitch((NL.AmmoNow() == boss and boss ~= trash) and "trash" or "boss")
 end
 
 ---------------------------------------------------------------
@@ -136,9 +153,9 @@ local function Place(b)
     b:SetPoint("TOPLEFT", NL.rc.w, "TOPRIGHT", 10, -34)
     return
   end
-  local d = DB()
-  if d and type(d.pos) == "table" and d.pos[1] then
-    b:SetPoint("TOPLEFT", UIParent, "BOTTOMLEFT", d.pos[1], d.pos[2])
+  local d, sc = DB(), b:GetScale() or 1
+  if d and type(d.pos) == "table" and tonumber(d.pos[1]) and tonumber(d.pos[2]) then
+    b:SetPoint("TOPLEFT", UIParent, "BOTTOMLEFT", d.pos[1] / sc, d.pos[2] / sc)
   else
     b:SetPoint("CENTER", UIParent, "CENTER", 0, -180)
   end
@@ -210,8 +227,8 @@ local function Build()
   b:SetScript("OnDragStart", function(self) if not Combat() and not self.docked then self:StartMoving() end end)
   b:SetScript("OnDragStop", function(self)
     self:StopMovingOrSizing()
-    local d = DB()
-    if d then d.pos = { math.floor(self:GetLeft() + 0.5), math.floor(self:GetTop() + 0.5) } end
+    local d, sc, x, y = DB(), self:GetScale() or 1, self:GetLeft(), self:GetTop()
+    if d and x and y and not self.docked then d.pos = { math.floor(x * sc + 0.5), math.floor(y * sc + 0.5), u = 1 } end -- (0.62.11: nicht am Fenster)
   end)
   b:SetScript("OnClick", function(self, btn)
     if btn == "RightButton" then Menu(self) else self.blink = nil; NL.AmmoToggle() end
@@ -226,7 +243,7 @@ local function Build()
     sc = math.max(0.5, math.min(2, sc))
     d.scale = (sc ~= 1) and sc or nil
     self:SetScale(sc)
-    if not self.docked then Place(self) end
+    Place(self)
   end)
   b:SetScript("OnEnter", Tip)
   b:SetScript("OnLeave", function() GameTooltip:Hide() end)
@@ -238,7 +255,13 @@ local function Build()
     if self.SetBackdropBorderColor then self:SetBackdropBorderColor(1, 0.82, 0.2, a) end
   end)
   B = b
-  do local d = DB(); b:SetScale(tonumber(d and d.scale) or 1) end
+  do
+    local d = DB()
+    local sc, p = tonumber(d and d.scale) or 1, d and d.pos
+    b:SetScale(sc)
+    -- 0.62.11: der Platz steht in Bildschirm-Einheiten (u = 1) - bis 0.62.10 in denen des Knopfs, dann sprang er beim Vergroessern
+    if type(p) == "table" and not p.u and tonumber(p[1]) and tonumber(p[2]) then d.pos = { p[1] * sc, p[2] * sc, u = 1 } end
+  end
   Place(b)
   NL.ammoBtn = b
   return b
@@ -248,7 +271,9 @@ local function Refresh()
   if Combat() and not (B and B:IsShown()) then return end -- (im Kampf nichts Neues aufbauen)
   local b = Build()
   local now, boss = NL.AmmoNow(), NL.AmmoFor("boss")
-  local icon = now and GetItemIcon and GetItemIcon(now)
+  local icon
+  if now and GetInventoryItemTexture then local ok, v = pcall(GetInventoryItemTexture, "player", AMMO_SLOT); icon = ok and Plain(v) or nil end
+  if now and not icon and GetIcon then local ok, v = pcall(GetIcon, now); icon = ok and Plain(v) or nil end
   b.icon:SetTexture(icon or "Interface\\Icons\\INV_Ammo_Arrow_02")
   b.icon:SetDesaturated(now == nil)
   local isBoss = now ~= nil and now == boss
@@ -294,6 +319,10 @@ if NL.RcOpen then
     return r
   end
 end
+function NL.AmmoAuto() -- 0.63.0: wechselt NexLoot beim Bereitschaftscheck von selbst?
+  local db = DB()
+  return (db and db.auto and not db.hide and Hunter() and not Combat()) and true or false
+end
 -- Bereitschaftscheck: Boss-Munition? (automatisch: wechseln, sonst blinken)
 function NL.AmmoOnReadyCheck()
   if not Hunter() then return end
@@ -310,6 +339,7 @@ function NL.AmmoOnReadyCheck()
     B.blink = true
     C_Timer.After(30, function() if B then B.blink = nil; NL.AmmoRefresh() end end)
   end
+  if NL.RcHasAmmo and NL.RcHasAmmo() then return end -- (0.63.0: steht schon im Fenster des Bereitschaftschecks)
   say(T("Munition: noch Trash-Munition drin - Klick auf den Munitions-Knopf legt %s an.", Name(boss)))
 end
 local pendTrash = false

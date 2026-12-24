@@ -1,6 +1,32 @@
 NexLoot - Änderungen
 =====================
 
+0.63.0
+  * Neu: Munition für Jäger in der Pflichtliste. Offiziere legen in der Webapp (Consumables, Pflichtliste, Jäger) oder im Spiel
+    (/nex cons liste) fest, welche Pfeile und Kugeln beim Boss drin sein sollen. Gezählt wird, was beim Pull angelegt ist.
+    Wer erst in den ersten 15 Sekunden wechselt, hat sie auch.
+  * Bereitschaftscheck und /nex check: Hast du die gute Munition dabei, aber noch die billige drin, steht sie im Fenster.
+    Ein Klick auf „Anlegen“ wechselt.
+  * Zwischen den Bossen darf die billige drin sein: In der Übersicht der Offiziere fehlt Munition nur, wenn du gar keine gute
+    dabei hast. Unter 200 Stück steht sie als „Vorrat knapp“ da.
+  * Neu: NexLoot sagt dir, wenn es eine neue Version gibt, einmal am Tag im Chat und oben neben der Versionsnummer.
+
+0.62.11
+  * Große Fehlersuche im ganzen Addon. Bitte alle aktualisieren: Der Abgleich ist nur dann ganz zuverlässig, wenn alle die neue Version haben.
+  * Behoben: Der Munitions-Knopf hat im Spiel nie gewechselt und keine Anzahl gezeigt. Jetzt geht beides. Hast du nur eine Sorte
+    in der Tasche, sagt er das. Beim Vergrößern bleibt er an seinem Platz.
+  * Behoben: Essen wurde weiter falsch erkannt, wenn beim Essen ein eigener Buff kam (z. B. Seelenstärke beim Priester). Jetzt
+    zählt nur noch „Satt“, das falsch Gelernte wird einmal vergessen.
+  * Bereitschaftscheck: Auch wer ihn selbst startet, sieht das Fenster jetzt, solange etwas Pflicht ganz fehlt. Ist alles da,
+    geht es von selbst zu.
+  * Behoben: Nach /reload oder neuem Einloggen mitten in der Vergabe fehlten manchmal Items oder Antworten, auch beim Raidleiter.
+    NexLoot holt sich jetzt alles nach.
+  * Behoben: Änderten zwei Leute fast gleichzeitig etwas (Vergabe, Löschen, Anwesenheit), konnte ein Eintrag verloren gehen.
+    Jetzt bleiben beide.
+  * Behoben: Wer im Kampf wiederbelebt wurde, dessen Consumables wurden für diesen Kampf zu früh ausgewertet.
+  * Während eines Bosskampfs sperrt WoW den Chat für Addons. Nachrichten von NexLoot warten jetzt und kommen gleich nach dem Kampf.
+  * Behoben: Die Rezeptsuche mit nur ein oder zwei Buchstaben brachte einen Fehler.
+
 0.62.10
   * Bereitschaftscheck: Fehlt etwas Pflicht ganz (z. B. Waffenöl), bleibt das Fenster offen, auch nach „Bereit“ und wenn nichts
     davon in der Tasche ist. Bisher ging es dann sofort zu und man sah nur eine Chatzeile. Zu mit X oder beim Pull.

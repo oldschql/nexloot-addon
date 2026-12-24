@@ -199,8 +199,14 @@ function NL.PrioLogin()
   if TEST.on or not NexLootDB or not (IsInGuild and IsInGuild()) then return end
   local e = NL.PrioDB()[ME]
   if e and (e.at or 0) > 0 then NL.PrioSend(ME) end
-  local since = 0
-  for _, x in pairs(NL.PrioDB()) do since = math.max(since, tonumber(x.at) or 0) end
+  -- 0.62.11: seit der letzten Antwort eines Offiziers (prioOk). Bisher zaehlte die neueste bekannte Liste, auch die eigene: war beim
+  -- Einloggen kein Offizier online und man aenderte danach seine Liste, fehlten die Aenderungen der anderen davor fuer immer
+  local since = tonumber(NexLootDB.prioOk)
+  if not since then
+    since = 0
+    for n, x in pairs(NL.PrioDB()) do if n ~= ME then since = math.max(since, tonumber(x.at) or 0) end end
+    NexLootDB.prioOk = since
+  end
   Send("PLQ\t" .. since, true, "GUILD")
 end
 NL.plsSeen = {}
@@ -257,7 +263,11 @@ NL.GUILD_MSG.PL = function(who, _, msg) NL.OnPrio(who, msg) end
 NL.GUILD_MSG.PLN = function(who, _, msg) NL.OnPrioNote(who, msg) end
 NL.GUILD_MSG.PLH = function(who, _, msg) NL.OnPrioHave(who, msg) end -- 0.60
 NL.GUILD_MSG.PLQ = function(who, _, _, a) NL.OnPrioQuery(who, a) end
-NL.GUILD_MSG.PLS = function(_, _, _, a) if a then NL.plsSeen[Canon(a)] = GetTime() end end
+NL.GUILD_MSG.PLS = function(_, _, _, a)
+  if not a then return end
+  NL.plsSeen[Canon(a)] = GetTime()
+  if Canon(a) == ME and NexLootDB then NexLootDB.prioOk = NL.Now() end -- 0.62.11
+end
 do
   local f = CreateFrame("Frame")
   f:RegisterEvent("PLAYER_LOGIN")
