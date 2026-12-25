@@ -145,6 +145,7 @@ do
   m.nTrades = NavBtn("trades", "Übergaben")
   m.nSetup = NavBtn("setup", "Raid-Setup") -- 0.30 (Seite in RaidSetup.lua)
   m.nSess = NavBtn("sess", "Sessions")
+  m.nRec = NavBtn("rec", "Rekorde") -- 0.64 (Seite in Records.lua)
   Head("GILDE")
   m.nGuild = NavBtn("guild", "Mitglieder") -- 0.37 (Seite in Guild.lua)
   m.nDB = NavBtn("db", "Datenbank")
@@ -194,7 +195,9 @@ do
 
   -- Navigation anordnen (unsichtbare Eintraege ruecken nach)
   function NL.LayoutNav()
-    local y = -14
+    local y, step = -14, 0
+    for _, e in ipairs(m.navItems) do if e.btn and e.btn:IsShown() then step = step + 1 end end
+    step = (step > 10) and 27 or 28 -- (0.64.0: mit elf Einträgen etwas enger, sonst liegt der letzte unter dem Kasten)
     for _, e in ipairs(m.navItems) do
       if e.head then
         if y < -14 then y = y - 10 end
@@ -204,7 +207,7 @@ do
       elseif e.btn:IsShown() then
         e.btn:ClearAllPoints()
         e.btn:SetPoint("TOPLEFT", 8, y)
-        y = y - 28
+        y = y - step
       end
     end
   end

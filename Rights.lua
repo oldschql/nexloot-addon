@@ -658,6 +658,7 @@ function NL.ApplyWebData()
   if type(w) == "table" and NexLootDB and NL.ApplyWebSetups then NL.ApplyWebSetups(w.setups) end -- 0.30: Raid-Setups (Companion-App 1.8)
   if type(w) == "table" and NexLootDB and NL.ApplyWebPrio then NL.ApplyWebPrio(w.prio) end -- 0.50: Prio-Listen (Companion-App 1.13)
   if type(w) == "table" and NexLootDB and NL.ApplyWebCons then NL.ApplyWebCons(w.cons) end -- 0.56.11: Pflichtliste (Companion-App 1.16)
+  if type(w) == "table" and NexLootDB and NL.ApplyWebRec then NL.ApplyWebRec(w.rec) end -- 0.64.0: Boss-Rekorde (Companion-App 1.22.4)
   if type(w) ~= "table" or not tonumber(w.rev) or not NexLootDB then return end
   NL.webChecked = tonumber(w.checkedAt)
   -- 0.51.1: merken, dass auf diesem PC eine Companion-App laeuft - ein Addon-Update ersetzt WebData.lua durch die leere Datei

@@ -1562,7 +1562,7 @@ function NL.ConsFightStart(enc, name)
   if not (NexLootDB and IsInRaid and IsInRaid()) then return end
   if not NL.ConsTrackOn() then return end -- 0.58.0: nur, wenn NexLoot in diesem Raid an ist
   if NL.consFight then NL.ConsFightEnd() end
-  local f = { enc = tonumber(Plain(enc)) or 0, name = Plain(name), t0 = time(), alive = 0, secs = {}, bag0 = {}, n = 0 }
+  local f = { enc = tonumber(Plain(enc)) or 0, name = Plain(name), t0 = time(), g0 = GetTime(), alive = 0, secs = {}, bag0 = {}, n = 0 }
   for _, id in ipairs(NL.CONS_COUNT) do
     local c = Count(id)
     if c > 0 then f.bag0[id] = c end
@@ -1635,7 +1635,7 @@ function NL.ConsFightEnd(enc, name, success)
     if was > now then used[id] = was - now end
   end
   if time() - f.t0 < 5 and not next(used) then return end -- (gleich wieder vorbei: zaehlt nicht; 0.58.0: Kampfzeit - wer frueh starb, zaehlt)
-  local rec = { e = f.enc, n = f.name or Plain(name), t = f.t0, d = time() - f.t0, ok = (Plain(success) == 1 or Plain(success) == true) or nil,
+  local rec = { e = f.enc, n = f.name or Plain(name), t = f.t0, d = math.max(0, math.floor(GetTime() - f.g0 + 0.5)), ok = (Plain(success) == 1 or Plain(success) == true) or nil,
     a = f.alive, s = f.secs, u = used }
   rec.st, rec.pk, rec.go = f.st0, NL.ConsPullKeys(f.pull), NL.ConsGoneKeys(f.gone, f.pull) -- 0.57.0
   rec.am = f.pull and f.pull.A and KeyOf("A", f.pull.A) or nil -- 0.63.0: Munition beim Pull

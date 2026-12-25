@@ -3,7 +3,7 @@
 ## Notes: Loot Council: Spieler melden Bedarf, der Council stimmt ab, der Pluendermeister teilt zu. Mit Prio-Listen.
 ## Notes-enUS: Loot council: players state their need, the council votes, the master looter assigns. With priority lists.
 ## Author: Eigenbau
-## Version: 0.63.0
+## Version: 0.64.0
 ## SavedVariables: NexLootDB
 ## IconTexture: Interface\AddOns\NexLoot\NexLoot-Icon
 ## X-Curse-Project-ID: 1741453
@@ -35,6 +35,7 @@ Consumables.lua
 ConsWindow.lua
 ConsReady.lua
 Ammo.lua
+Records.lua
 Notes.lua
 Events.lua
 Slash.lua

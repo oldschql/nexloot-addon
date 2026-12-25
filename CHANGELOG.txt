@@ -1,6 +1,16 @@
 NexLoot - Änderungen
 =====================
 
+0.64.0
+  * Neu: Boss-Rekorde. Nach jedem Boss im Raid zeigt NexLoot eure Zeit groß oben im Bild: erster Kill, neuer Gildenrekord und wie
+    viel schneller, oder wie weit ihr weg wart. Dazu eine Zeile im Chat, die nur du siehst.
+  * /nex rekorde zeigt die Bestzeit jedes Bosses. Dort kannst du dir die Einblendung ansehen, sie verschieben oder ausschalten.
+  * Die Zeiten kommen aus deinen letzten Raidabenden und werden im Raid mit den anderen abgeglichen. Offiziere können einen
+    falschen Rekord löschen.
+  * Webapp: Die Rekorde stehen dort unter „Statistik“ und auf der Seite jedes Raidabends.
+  * Webapp am Handy: Nex gibt es jetzt als App mit eigenem Symbol und Mitteilungen, wenn das Setup steht und eine Stunde vor dem
+    Raid. So geht es: in der Webapp auf deinen Namen tippen, dann „App & Mitteilungen“.
+
 0.63.0
   * Neu: Munition für Jäger in der Pflichtliste. Offiziere legen in der Webapp (Consumables, Pflichtliste, Jäger) oder im Spiel
     (/nex cons liste) fest, welche Pfeile und Kugeln beim Boss drin sein sollen. Gezählt wird, was beim Pull angelegt ist.
