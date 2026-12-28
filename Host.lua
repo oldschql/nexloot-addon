@@ -77,6 +77,19 @@ function NL.HoldLevel(itemID)
   local q = select(3, GetInfo(itemID))
   return (q and q >= 2) and 1 or 0
 end
+-- 0.64.1: Wer hat welches Item gelootet (Beute-Chat, bis zum naechsten /reload)? Meldet sich jemand mit "das Item liegt bei mir" (HAVE),
+-- geht der vor, der es wirklich gelootet hat. Mehr als "sicher" (3) kann niemand behaupten.
+NL.looters = {}
+function NL.NoteLooter(id, who)
+  local q = select(3, GetInfo(id))
+  if q and q < 2 then return end
+  NL.looters[id] = NL.looters[id] or {}
+  NL.looters[id][who] = time()
+end
+function NL.ClaimLevel(who, id, lvl)
+  local t = NL.looters[id] and NL.looters[id][who]
+  return math.max(1, math.min(3, tonumber(lvl) or 2)) + ((t and time() - t < 3 * 3600) and 10 or 0)
+end
 -- 0.50.1: eigener Loot aus dem Chat ("Ihr erhaltet Beute: [Item]") - fuer NL.HoldLevel
 -- 0.51: auch der Loot der anderen ("X bekommt Beute: [Item]") - fuer den Loot-Tracker
 local lootPats, otherPats
@@ -116,6 +129,7 @@ function NL.OnLootMsg(text)
     local id = link and tonumber(link:match("item:(%d+)"))
     who = who and Canon(who)
     if id and who then
+      NL.NoteLooter(id, who) -- 0.64.1
       if who ~= ME and NL.TrackDrop then NL.TrackDrop(id, link, who) end
       return
     end

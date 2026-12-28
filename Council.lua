@@ -54,6 +54,7 @@ function NL.CastVote(idx, cand)
     return
   end
   if type(it.votes) == "table" and it.votes[ME] == cand then cand = "-" end -- nochmal geklickt: Stimme zurueck
+  it.cvAt = GetTime() -- 0.64.1 (NL.SendMine)
   SSend(format("CV\t%d\t%s", idx, cand))
 end
 function NL.ResetVotes(idx)
@@ -65,6 +66,7 @@ function NL.OnVote(who, a, b)
   local it = session.items[tonumber(a) or 0]
   if not it or it.state == "done" or not NL.CanVote(who) then return end
   if type(it.votes) ~= "table" then it.votes = {} end
+  NL.gotV[tonumber(a) .. ":" .. who] = true -- 0.64.1 (Vote.lua)
   it.votes[who] = (b and b ~= "" and b ~= "-") and Canon(b) or nil
 end
 function NL.OnVoteReset(who, a)

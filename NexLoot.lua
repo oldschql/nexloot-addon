@@ -77,7 +77,7 @@ local pairs, ipairs, next, type, tostring, tonumber, select, unpack, math, strin
 
 ADDON = ...
 PREFIX = "NEXLOOT"
-VERSION = "0.64.0"
+VERSION = "0.64.1"
 ACK_GRACE = 4 -- Sekunden, die der Host nach dem Posten auf Rueckmeldungen wartet
 ME = UnitName("player") or "?" -- wird nach dem Login auf "Vorname Nachname" gesetzt
 UpdateME = nil
@@ -106,12 +106,10 @@ DECAY_WDAY = 4     -- Wochentag (Sonntag=1, Montag=2, Dienstag=3, Mittwoch=4, ..
 RESTRICT_TO_OFFICERS = true -- false = Pruefung ausschalten (jeder Host darf aendern)
 OFFICER_MAX_RANK = 1        -- Gilden-Rangindex: 0 = Gildenmeister, 1 = Offizier, 2 = naechster Rang ...
 
--- Diese Spieler haben IMMER alle Rechte (Coins, Historie, Freigabe und Host),
--- egal welcher Gilden- oder Raidrang. Vor- und Nachname wie im Spiel angezeigt;
--- Gross-/Kleinschreibung, Leerzeichen und Bindestriche sind egal.
--- Mehrere Spieler: { "Izag Zag", "Anna Smith" }
--- WICHTIG: Alle in der Gilde brauchen dieselbe Liste, sonst lehnen ihre Addons ab.
-ALWAYS_ALLOWED = { "Izag Zag" }
+-- Spieler, die IMMER alle Rechte haben, egal welcher Gilden- oder Raidrang. 0.64.1: leer - Rechte gibt es je Gildenrang und je
+-- Spieler (/nex rechte), der Gildenmeister hat immer alle. Wer das Addon fuer die eigene Gilde umbaut, kann hier Namen eintragen,
+-- z. B. { "Anna Smith" } (gilt nur fuer Mitglieder der eigenen Gilde; alle brauchen dieselbe Liste).
+ALWAYS_ALLOWED = {}
 
 -- Zeit fuer die Abstimmung in Sekunden. Danach passen alle, die nicht abgestimmt haben.
 -- Jedes neu gepostete Item startet die Zeit neu. 0 = kein Zeitlimit.
@@ -227,8 +225,8 @@ NL.versions, NL.classOf, NL.wq, NL.tradeLeft, NL.warned, NL.seen = {}, {}, {}, {
 
 ---------------------------------------------------------------
 -- Namen in WoW Forever
---  * Jeder Charakter hat Vor- und Nachnamen ("Izag Zag"); der Vorname allein
---    ist NICHT eindeutig ("Izag Zag" und "Izag One" sind zwei Spieler).
+--  * Jeder Charakter hat Vor- und Nachnamen ("Anna Smith"); der Vorname allein
+--    ist NICHT eindeutig ("Anna Smith" und "Anna Berg" sind zwei Spieler).
 --  * Addon-Nachrichten kommen mit "Vorname Nachname" als Absender an,
 --    UnitName()/UnitFullName() liefern Vorname und Nachname getrennt.
 --  NexLoot verwendet deshalb ueberall den vollen Namen "Vorname Nachname".
@@ -239,7 +237,7 @@ function Plain(v) -- "Secret Values" (Kampf in Instanzen) nicht anfassen
   return v
 end
 
--- Beliebige Schreibweise -> "Vorname Nachname" ("Izag-Zag", "Izag Zag-Realm", ...)
+-- Beliebige Schreibweise -> "Vorname Nachname" ("Anna-Smith", "Anna Smith-Realm", ...)
 function Canon(n)
   n = Plain(n)
   if not n then return nil end
@@ -594,7 +592,7 @@ function UpdateOfficers()
   if NL.pendingPerm and next(NL.rankOf) then -- Rechte kamen, bevor die Gildenliste geladen war
     local p = NL.pendingPerm
     NL.pendingPerm = nil
-    NL.ReceivePerm(p[1], p[2], p[3], p[4], p[5], p[6])
+    for _, x in pairs(p) do NL.ReceivePerm(x[1], x[2], x[3], x[4], x[5], x[6]) end -- (0.64.1: von jedem Absender die letzte)
   end
   if NL.consUsePend and next(NL.rankOf) then -- 0.61.1: NexLoot im Raid an/aus (CR) kam, bevor die Gildenliste geladen war
     local p = NL.consUsePend
@@ -637,7 +635,7 @@ function Roster()
 end
 
 -- Getippten Namen einem bekannten Spieler zuordnen:
--- "izag zag" / "Izag-Zag" -> "Izag Zag", "Anna" -> "Anna Smith" (wenn eindeutig)
+-- "anna smith" / "Anna-Smith" -> "Anna Smith", "Anna" -> "Anna Smith" (wenn eindeutig)
 
 function ResolveName(input)
   local function KnownNames()

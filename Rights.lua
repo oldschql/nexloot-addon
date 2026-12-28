@@ -98,6 +98,23 @@ function NL.CanWrite(name)
   if not RESTRICT_TO_OFFICERS then return true end
   return NL.Has(name, "F") or NL.Has(name, "G")
 end
+-- 0.64.1: Was in einer Aenderung (D) stehen darf, haengt vom Absender ab. Bisher reichte "Zuteilen" fuer alles, auch fuer das
+-- Wipe-Passwort und die Namen der Knoepfe im Namen des Gildenmeisters. Jetzt: Passwort (Q), Knoepfe (K), Anwesenheit (AF) und Reroll (MV)
+-- nur vom Urheber selbst (ob der Passwort und Knoepfe aendern darf, pruefen ApplyWipePw und ApplyChoicesOp); ohne "Verwaltung" nur, was
+-- beim Leiten und Zuteilen anfaellt.
+NL.F_OPS = { H = true, R = true, B = true, P = true, S = true, SM = true }
+function NL.OpsFrom(who, text)
+  local edit, out, cut = CanEditDB(who), {}, false
+  for op in string.gmatch(text or "", "[^;]+") do
+    local f = { strsplit(",", op) }
+    local k, ok = f[1]
+    local by = ((k == "Q" or k == "K") and (f[4] or "")) or (k == "AF" and f[7]) or (k == "MV" and f[5]) or nil
+    if k == "Q" or k == "K" then ok = Canon(by) == who
+    else ok = (edit or NL.F_OPS[k]) and (not by or by == "" or Canon(by) == who) end
+    if ok then out[#out + 1] = op else cut = true end
+  end
+  return cut and table.concat(out, ";") or (text or "")
+end
 NL.RIGHT_MSG = {
   F = "Zuteilen darf nur, wer das Recht „Zuteilen“ hat (Rolle Raidleitung oder höher).",
   G = "Raid-Punkte verteilen darf nur, wer das Recht „Raid-Punkte verteilen“ hat (Rolle Raidleitung oder höher).",
@@ -124,6 +141,7 @@ end
 function NL.SendPerm(ch, all)
   local p = NexLootDB and NexLootDB.perm
   if not (p and p.rev) then return end
+  if NL.Has(ME, "R") then NL.permHeard = GetTime() end -- 0.64.1
   local parts = {}
   for i = 1, 9 do parts[#parts + 1] = i .. ":" .. ((p.r and p.r[i]) or "") end
   local msg = format("PERM\t%d\t%s\t%s\t%d\t%d", p.rev, p.by or "?", table.concat(parts, ","), p.at or 0, p.v or 0)
@@ -147,53 +165,108 @@ function NL.SendPerm(ch, all)
     end
   end
 end
--- 0.26: Teile der Liste "einzelne Spieler" sammeln; fertig + passender Stand -> uebernehmen
+-- 0.64.1: Weiterreichen darf die Rechte nur, wer sie auch aendern darf ("Berechtigungen") - bisher jeder mit "Verwaltung", und der haette
+-- sich so im Namen des Gildenmeisters selbst mehr Rechte geben koennen.
+function NL.MayRelay(from, by) return from ~= nil and (from == by or NL.Has(from, "R")) end
+-- Rechte als Text (zum Vergleichen)
+function NL.PermSig()
+  local p = NexLootDB and NexLootDB.perm
+  if type(p) ~= "table" then return nil end
+  local o, u = {}, {}
+  for i = 1, 9 do o[i] = NL.CanonFlags(type(p.r) == "table" and p.r[i]) end
+  for n, f in pairs(type(p.u) == "table" and p.u or {}) do u[#u + 1] = n .. "=" .. NL.CanonFlags(f) end
+  table.sort(u)
+  return table.concat(o, ",") .. ";" .. table.concat(u, ";")
+end
+-- wer "Berechtigungen" oder "Verwaltung" hat, erfaehrt, wenn jemand die Rechte aendert (eine Zeile im Chat, sobald auch die einzelnen Spieler da sind)
+function NL.PermNews(had, was, from)
+  if not was then return end -- (zum ersten Mal Rechte bekommen)
+  NL.permNews = NL.permNews or { had = had, was = was, at = GetTime() }
+  NL.permNews.from = from
+  C_Timer.After(10, NL.PermCheck)
+end
+function NL.PermCheck()
+  local n, p = NL.permNews, NexLootDB and NexLootDB.perm
+  if not (n and p) then return end
+  if NL.PermSig() == n.was then
+    if GetTime() - n.at > 60 then NL.permNews = nil end
+    return
+  end
+  NL.permNews = nil
+  if not (n.had or NL.Has(ME, "R") or CanEditDB(ME)) then return end
+  local by = Canon(p.by)
+  if by == ME then
+    say(T("|cffff6060Achtung:|r Neue Berechtigungen in deinem Namen, geschickt von %s. Warst du das nicht, prüfe sie mit /nex rechte und speichere neu.", NL.ColorName(n.from)))
+  elseif n.from == by then
+    say(T("%s hat die Berechtigungen geändert. Ansehen: /nex rechte", NL.ColorName(by)))
+  else
+    say(T("%s hat die Berechtigungen geändert (weitergegeben von %s). Ansehen: /nex rechte", NL.ColorName(by), NL.ColorName(n.from)))
+  end
+end
+-- Jemand hat nach dem Stand gefragt, und ein anderer hat ihn geschickt: Durfte der die Rechte nicht weiterreichen, schicken wir sie nach
+function NL.PermHelp(asked, theirs, ch)
+  if NL.Has(ME, "R") and NL.PermRev() > (theirs or 0) and (NL.permHeard or -1000) < asked then NL.SendPerm(ch) end
+end
+-- 0.26: Teile der Liste "einzelne Spieler" sammeln (0.64.1: je Absender); fertig + passender Stand -> uebernehmen
 function NL.ReceivePermU(sender, rev, i, n, entries)
-  if not (rev and i and n and NexLootDB) or n < 1 or n > 30 or i < 1 or i > n then return end
-  local acc = NL.permU
-  if not acc or acc.rev ~= rev or acc.n ~= n then acc = { rev = rev, n = n, parts = {}, got = 0 }; NL.permU = acc end
-  if not acc.parts[i] then acc.parts[i] = { entries or "", Canon(sender) }; acc.got = acc.got + 1 end
+  local from = Canon(sender)
+  if not (from and rev and i and n and NexLootDB) or n < 1 or n > 30 or i < 1 or i > n then return end
+  NL.permU = NL.permU or {}
+  local acc = NL.permU[from]
+  if not acc or acc.rev ~= rev or acc.n ~= n then acc = { rev = rev, n = n, parts = {}, got = 0 }; NL.permU[from] = acc end
+  if not acc.parts[i] then acc.parts[i] = entries or ""; acc.got = acc.got + 1 end
   NL.ApplyPermU()
 end
 function NL.ApplyPermU()
-  local acc, p = NL.permU, NexLootDB and NexLootDB.perm
-  if not (acc and p and p.rev == acc.rev and acc.got >= acc.n) then return end
-  local u = {}
-  for j = 1, acc.n do
-    local part = acc.parts[j]
-    -- vom Autor selbst oder von einem Offizier weitergereicht (wie PERM)
-    if part[2] ~= Canon(p.by) and not CanEditDB(part[2]) then NL.permU = nil return end
-    for name, f in tostring(part[1]):gmatch("([^;=]+)=(%u*)") do
-      local k, c = Canon(name), NL.CanonFlags(f)
-      if k and c ~= "" then u[k] = c end
+  local p = NexLootDB and NexLootDB.perm
+  if not (p and NL.permU) then return end
+  local by, pf = Canon(p.by), NL.permFrom
+  for from, acc in pairs(NL.permU) do
+    if acc.rev == p.rev and acc.got >= acc.n then
+      NL.permU[from] = nil
+      -- vom Urheber selbst oder von jemandem weitergereicht, der es darf (wie PERM; pf: von ihm kam der Stand der Raenge)
+      if NL.MayRelay(from, by) or (pf and pf.rev == p.rev and pf.who == from) then
+        local u = {}
+        for j = 1, acc.n do
+          for name, f in tostring(acc.parts[j]):gmatch("([^;=]+)=(%u*)") do
+            local k, c = Canon(name), NL.CanonFlags(f)
+            if k and c ~= "" then u[k] = c end
+          end
+        end
+        p.u = next(u) and u or nil
+        UpdateOfficers()
+        if NL.RefreshRights then NL.RefreshRights() end
+        if NL.permNews then C_Timer.After(1, NL.PermCheck) end
+        return
+      end
     end
   end
-  p.u = next(u) and u or nil
-  NL.permU = nil
-  UpdateOfficers()
-  if NL.RefreshRights then NL.RefreshRights() end
 end
 function NL.ReceivePerm(sender, rev, by, data, at, v)
   if not (rev and by and data and NexLootDB) then return end
+  local author, from = Canon(by), Canon(sender)
+  if rev >= NL.PermRev() and NL.MayRelay(from, author) then NL.permHeard = GetTime() end -- 0.64.1 (NL.PermHelp)
   if NL.PermRev() >= rev then return end
-  local author = Canon(by)
   if not IsAlwaysAllowed(author) and not next(NL.rankOf) then
-    NL.pendingPerm = { sender, rev, by, data, at, v } -- Gildenliste noch nicht da: spaeter pruefen
+    NL.pendingPerm = NL.pendingPerm or {}
+    NL.pendingPerm[from or "?"] = { sender, rev, by, data, at, v } -- Gildenliste noch nicht da: spaeter pruefen
     return
   end
   -- Autor braucht das Recht "Rechte aendern" (Gildenmeister / ALWAYS_ALLOWED haben es immer)
   if not (IsAlwaysAllowed(author) or (NL.gm ~= nil and NL.gm == author) or NL.Has(author, "R")) then return end
-  -- direkt vom Gildenmeister, oder von einem Offizier weitergereicht
-  if Canon(sender) ~= author and not CanEditDB(sender) then return end
-  local r = {}
+  if not NL.MayRelay(from, author) then return end -- direkt vom Urheber, oder weitergereicht von jemandem, der es darf
+  local r, had, was = {}, NL.Has(ME, "R"), NL.PermSig()
   for k, f in string.gmatch(data, "(%d+):(%u*)") do r[tonumber(k)] = f end
   local old = NexLootDB.perm
   local vn = (tonumber(v) or 0) > 0 and tonumber(v) or nil
   NexLootDB.perm = { rev = rev, by = author, at = tonumber(at) or 0, r = r, v = vn }
-  -- 0.26: aeltere Version hat nur die Raenge geaendert - einzelne Spieler bleiben; neuere schickt sie mit (PERMU)
-  if (vn or 0) < 4 and old and type(old.u) == "table" then NexLootDB.perm.u = old.u end
+  -- 0.26: aeltere Version hat nur die Raenge geaendert - einzelne Spieler bleiben; neuere schickt sie mit (PERMU). 0.64.1: bis die da ist,
+  -- gilt die alte Liste weiter (vorher hatte so lange kein einzelner Spieler Rechte)
+  if old and type(old.u) == "table" then NexLootDB.perm.u = old.u end
+  NL.permFrom = { rev = rev, who = from }
   UpdateOfficers()
   NL.ApplyPermU()
+  NL.PermNews(had, was, from)
 end
 function NL.SaveRights(edit)
   if not NL.CanSetRights() then

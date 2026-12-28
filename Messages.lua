@@ -30,8 +30,14 @@ NL.GUILD_MSG = {
   GIR = function(who, mine, msg) if not mine then NL.OnInfoRelay(who, msg) end end,
   GRR = function(who, mine, msg) if not mine then NL.OnGearRelay(who, select(2, strsplit("\t", msg))) end end,
 }
+-- 0.64.1: Nachrichten zaehlen nur aus Gruppe, Raid, Instanzgruppe und Gilde. Fluestern, offene Kanaele und den Offizierschat benutzt NexLoot
+-- nie - darueber koennte sonst jeder auf dem Server (oder ausserhalb des Raids) mitreden.
+NL.OPEN_CH = { WHISPER = true, CHANNEL = true, SAY = true, YELL = true, EMOTE = true, OFFICER = true }
+-- ... und alles rund um die laufende Session nur aus der Gruppe, nicht ueber die Gilde
+NL.GROUP_ONLY = { ADD = true, ACK = true, RESP = true, RDY = true, SET = true, RR = true, ROL = true, RES = true, HAVE = true, OWN = true,
+  REO = true, CLR = true, SREQ = true, SS = true, HI = true, TAKE = true, ADDREQ = true }
 function OnAddonMsg(prefix, msg, channel, sender)
-  if prefix ~= PREFIX or not sender or not NexLootDB then return end
+  if prefix ~= PREFIX or not sender or not NexLootDB or NL.OPEN_CH[channel or ""] then return end
   local cmd, a, b, c = strsplit("\t", msg)
   if cmd == "ID" then -- unser eigenes Echo? Dann ist der Absender unser voller Name
     if idToken and a == idToken then
@@ -76,6 +82,7 @@ function OnAddonMsg(prefix, msg, channel, sender)
     Refresh()
     return
   end
+  if channel == "GUILD" and NL.GROUP_ONLY[cmd] then return end -- 0.64.1
 
   if cmd == "ADD" then
     if session.host and session.host ~= who then return end
@@ -93,6 +100,7 @@ function OnAddonMsg(prefix, msg, channel, sender)
     end
     if fresh then
       session.since, session.snapAt = GetTime(), nil -- 0.62.11
+      if mine then NL.helpDone = NL.sreqAt end -- 0.64.1: unsere neue Session - was wir davor gefragt haben, ist erledigt
       session.sid = tonumber(c) or NL.NewSid(who)
       local nm, _, sh = select(5, strsplit("\t", msg))
       session.shost = (sh and sh ~= "" and Canon(sh) ~= who) and Canon(sh) or nil
@@ -159,6 +167,7 @@ function OnAddonMsg(prefix, msg, channel, sender)
       end
       it.responses[who] = b
       it.acks[who] = true
+      NL.got[tonumber(a) .. ":" .. who] = true -- 0.64.1 (Vote.lua)
       NL.SetExtra(it, who, c, select(5, strsplit("\t", msg)))
       HostCheckReady()
     end
@@ -251,7 +260,7 @@ function OnAddonMsg(prefix, msg, channel, sender)
     local it = idx and session.items[idx]
     if not (it and it.seek and tonumber(b) == it.id) then return end
     -- 0.51.1: melden sich mehrere, gewinnt, wer es am sichersten hat (kurz auf weitere Meldungen warten)
-    local lvl = tonumber(c) or 2 -- (0.50.1/0.51.0 melden sich nur mit Handelszeit oder frischem Loot)
+    local lvl = NL.ClaimLevel(who, it.id, c) -- (0.50.1/0.51.0 melden sich nur mit Handelszeit oder frischem Loot; 0.64.1: Host.lua)
     local s = it.seek
     if not s.best or lvl > s.best.lvl then s.best = { who = who, lvl = lvl } end
     if not s.picking then
@@ -340,6 +349,7 @@ function OnAddonMsg(prefix, msg, channel, sender)
     end
 
   elseif cmd == "SREQ" then -- jemand braucht den Stand (Disconnect/Reload/Wiederbeitritt)
+    if mine then NL.sreqAt = GetTime() end -- 0.64.1: unsere Anfrage ist raus (NL.SnapFrom)
     if mine or TEST.on then return end
     NL.TellTaken(who)
     if session.host == ME and next(session.items) then
@@ -347,18 +357,13 @@ function OnAddonMsg(prefix, msg, channel, sender)
     elseif a == ME and session.host ~= ME then
       Send("SS\t" .. who .. "\tX", "mid") -- "ich habe diese Session nicht mehr"
     elseif session.host and session.host == who and next(session.items) then
-      -- der Host selbst hat neu geladen: ein Gruppenmitglied hilft aus (nur eins)
-      -- 0.62.11: wer den Stand eben erst selbst geholt hat, wartet laenger - er weiss nicht mehr als der Host
-      local asked, late = GetTime(), session.snapAt and GetTime() - session.snapAt < 600
-      C_Timer.After((late and 4 or 0.5) + math.random() * 2, function()
-        if (snapSeen[who] or 0) < asked then SendSnapshot(who) end
-      end)
+      NL.HelpHost(who, tonumber(b)) -- der Host selbst hat neu geladen: ein Gruppenmitglied hilft aus (nur eins)
     end
 
   elseif cmd == "SS" then -- Stand der Session (Antwort auf SREQ)
     local p = { strsplit("\t", msg) }
     local target, kind = p[2], p[3]
-    if kind == "B" and target then snapSeen[target] = GetTime() end
+    if kind == "B" and target then NL.SnapSeen(who, target, p[4]) end
     if target ~= ME then return end
     if snap then snap.last = GetTime() end
     if kind == "X" then
@@ -371,16 +376,16 @@ function OnAddonMsg(prefix, msg, channel, sender)
       return
     end
     if kind == "B" then
-      local host = p[4]
-      if not ((who == host and CanHost(sender)) or host == ME) then return end
+      local host, by = p[4], NL.SnapFrom(who, p[4]) -- 0.64.1: von wem nehmen wir den Stand an? (Vote.lua)
+      if not by then return end
       if session.host and session.host ~= host then return end
       local sid = tonumber(p[7])
       if not NL.SnapFresh(host, sid) then snap = nil return end -- 0.62.11: diese Session ist inzwischen zu Ende
       snap = { at = GetTime(), last = GetTime(), later = {}, from = who, host = host, left = tonumber(p[5]) or -1, maxIdx = tonumber(p[6]) or 0, names = {}, items = {},
         sid = (sid and sid > 0) and sid or nil, name = (p[8] and p[8] ~= "") and p[8] or nil,
-        shost = (p[9] and p[9] ~= "") and p[9] or nil, paused = p[10] == "P", vt = tonumber(p[11]) } -- (0.56.18: Pause, Zeit)
+        shost = (p[9] and p[9] ~= "") and p[9] or nil, paused = p[10] == "P", vt = tonumber(p[11]), by = by } -- (0.56.18: Pause, Zeit)
       NL.SnapWatch(snap) -- 0.62.11: bricht die Uebertragung ab, noch einmal fragen
-    elseif snap and snap.from == who then
+    elseif snap and snap.from == who and not snap.hold then
       if kind == "N" then
         local i = tonumber(p[4]) or 1
         for n in string.gmatch(p[5] or "", "[^;]+") do snap.names[i] = n; i = i + 1 end
@@ -445,6 +450,7 @@ function OnAddonMsg(prefix, msg, channel, sender)
     if mine or not NL.CanWrite(sender) then return end -- 0.26: auch Raidleitung (Zuteilen, Raid-Punkte)
     local rev = tonumber(a)
     if not rev then return end
+    b = NL.OpsFrom(who, b) -- 0.64.1: nur, was der Absender darf (Rights.lua)
     if rev == NexLootDB.rev + 1 then
       for op in string.gmatch(b or "", "[^;]+") do ApplyOp(op) end
       NexLootDB.rev = rev
@@ -477,7 +483,7 @@ function OnAddonMsg(prefix, msg, channel, sender)
         -- nur antworten, wenn seit der Anfrage kein anderer Offizier (oder wir selbst) schon gesendet hat
         if lastFullSync < asked and (not viaGuild or (NL.syncSentTo[who] or 0) < asked) then
           FullSync(false, viaGuild and "GUILD" or nil, viaGuild and who or nil)
-        end
+        else NL.PermHelp(asked, tonumber(b), viaGuild and "GUILD" or nil) end -- 0.64.1
       end)
     elseif CanEditDB(ME) and NL.PermRev() > (tonumber(b) or 0) then
       C_Timer.After(wait, function() NL.SendPerm(viaGuild and "GUILD" or nil) end)

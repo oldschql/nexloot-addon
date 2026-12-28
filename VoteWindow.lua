@@ -351,6 +351,7 @@ function NL.SendResp(idx, key, note)
   note = NL.CleanNote(note, NL.VOTE_NOTE_MAX) -- 0.60.2: bis 60 Zeichen
   if key ~= "PASS" and it.autoNote and note == it.autoNote then note = "" end -- 0.60.2: automatische Notiz nicht mitnehmen
   local eq = (key ~= "PASS") and NL.EquipFor(it.id) or "" -- (bei "Passen" interessiert nicht, was man traegt)
+  it.mineAt = GetTime() -- 0.64.1 (NL.SendMine)
   -- 0.54.2: sofort anzeigen - die eigene Nachricht kommt erst ueber den Server zurueck (mit Warteschlange und WoWs
   -- Drossel teils Sekunden spaeter); bis dahin "(wird gesendet ...)"
   if it.state == "vote" and RESP_BY_KEY[key] and not TEST.on and GroupChannel() then

@@ -1868,3 +1868,12 @@ end)()
   L["NexLoot - Rekorde"] = "NexLoot - Records"
   L["/nex rekorde                  - Boss-Rekorde: eure Bestzeit pro Boss (test = Einblendung ansehen und verschieben)"] = "/nex records                  - boss records: your best time per boss (test = preview and move the banner)"
 end)()
+;(function() -- 0.64.1
+  L["%s hat noch den Stand deiner Loot-Session (Items: %d, davon vergeben: %d).\n\nNur wiederherstellen, wenn du die Session wirklich gerade geleitet hast."] = "%s still has the state of your loot session (items: %d, of which assigned: %d).\n\nOnly restore it if you were really running the session just now."
+  L["Während du weg warst, hat %s bei %s vielleicht „%s“ gewählt (laut %s). Frag im Zweifel kurz nach."] = "While you were away, %s may have changed the answer for %s to “%s” (according to %s). Ask briefly if in doubt."
+  L["NexLoot - Session wiederherstellen"] = "NexLoot - Restore session"
+  L["Wiederherstellen"] = "Restore"
+  L["|cffff6060Achtung:|r Neue Berechtigungen in deinem Namen, geschickt von %s. Warst du das nicht, prüfe sie mit /nex rechte und speichere neu."] = "|cffff6060Warning:|r New permissions in your name, sent by %s. If that wasn't you, check them with /nex rights and save again."
+  L["%s hat die Berechtigungen geändert. Ansehen: /nex rechte"] = "%s changed the permissions. View them: /nex rights"
+  L["%s hat die Berechtigungen geändert (weitergegeben von %s). Ansehen: /nex rechte"] = "%s changed the permissions (passed on by %s). View them: /nex rights"
+end)()

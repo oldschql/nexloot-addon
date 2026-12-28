@@ -307,14 +307,174 @@ function RequestSession(force)
   if session.host and not force then return end
   if GetTime() - lastSReq < 30 then return end
   lastSReq = GetTime()
-  SSend("SREQ\t" .. (session.host or ""))
+  NL.got, NL.gotV, NL.guess = {}, {}, {}
+  -- 0.64.1: als Host dazu, wie viele Sekunden wir weg waren - was in der Zeit kam, schickt jeder selbst noch einmal (NL.SendMine)
+  SSend("SREQ\t" .. (session.host or "") .. ((session.host == ME) and ("\t" .. (NL.awaySec or 60)) or ""))
+end
+
+---------------------------------------------------------------
+-- 0.64.1: Wer darf dem Host aushelfen? Bisher nahm NexLoot den Stand der eigenen Session jederzeit und von jedem an - mit selbst gebauten
+-- Nachrichten haette jemand Stimmen, Antworten und Gewinner unterschieben koennen. Jetzt:
+--  * nur, wenn wir selbst gefragt haben (SREQ nach /reload, Einloggen, Gruppenbeitritt)
+--  * ganz nur von Leuten mit Loot-Rechten (NL.CanHelp). Sie antworten zuerst; die anderen nur, wenn sich sonst keiner meldet
+--  * von allen anderen nur Antworten, die uns fehlen, und nur von Spielern mit aelterer Version (die neuen schicken sie selbst). Kennt er
+--    Items oder Vergaben, die wir nicht haben (Spiel abgestuerzt), fragt NexLoot einmal nach
+--  * wie lange der Host weg war, steht in SREQ: eigene Antworten und Stimmen aus der Zeit schickt jeder selbst noch einmal, und das zaehlt
+--    mehr als jeder Stand von anderen (NL.got, NL.SendsSelf)
+---------------------------------------------------------------
+-- ["<Item>:<Name>"] = true: got/gotV = Antwort/Stimme kam seit unserer Frage direkt vom Spieler (neuer als jeder Stand), guess = Antwort nur
+-- von jemandem ohne Loot-Rechte gehoert (hilft danach noch einer mit Rechten und kennt sie nicht, faellt sie wieder weg)
+NL.got, NL.gotV, NL.guess = {}, {}, {}
+NL.helpSeen, NL.helpAt = {}, -1000 -- [Name] = wann ihm zuletzt jemand mit Rechten (oder der Host) den Stand geschickt hat; wann uns
+function NL.CanHelp(name)
+  return (UnitOf(name) ~= nil and (CanHost(name) or NL.Has(name, "V") or NL.Has(name, "F") or CanEditDB(name))) and true or false
+end
+function NL.SnapSeen(who, target, host)
+  snapSeen[target] = GetTime()
+  if (who == host and who == session.host) or NL.CanHelp(who) then NL.helpSeen[target] = GetTime() end
+end
+-- nil = nicht annehmen, "host" = vom Host selbst, "help" = von jemandem mit Loot-Rechten, "any" = von jemand anderem (NL.SnapHold)
+function NL.SnapFrom(who, host)
+  if who == host then return CanHost(who) and "host" or nil end
+  if host ~= ME or not NL.sreqAt or NL.helpDone == NL.sreqAt then return nil end -- (nicht gefragt, oder schon beantwortet)
+  local ago = GetTime() - NL.sreqAt
+  if NL.CanHelp(who) then -- (bis zu 15 Minuten: im Bosskampf warten Addon-Nachrichten)
+    if ago > 900 then return nil end
+    NL.helpAt = GetTime()
+    if NL.snapAsk then NL.confirmWin:Hide() end -- (die Frage aus NL.SnapDecide hat sich erledigt)
+    return "help"
+  end
+  if ago > 180 or NL.helpAt >= NL.sreqAt or (snap and snap.hold) then return nil end
+  if session.host == ME and not (NL.restoredAt and NL.sreqAt - NL.restoredAt < 60) then return nil end -- (wir waren gar nicht weg)
+  return "any"
+end
+function NL.HelpHost(who, away)
+  NL.SendMine(who, away)
+  -- 0.62.11: wer den Stand eben erst selbst geholt hat, wartet laenger - er weiss nicht mehr als der Host
+  local asked, late, can = GetTime(), session.snapAt and GetTime() - session.snapAt < 600, NL.CanHelp(ME)
+  C_Timer.After((late and 4 or 0.5) + (can and 0 or 3) + math.random() * 2, function()
+    if ((can and NL.helpSeen or snapSeen)[who] or 0) < asked then SendSnapshot(who) end
+  end)
+end
+function NL.SendMine(who, away)
+  if not away then return end -- (Host mit aelterer Version)
+  C_Timer.After(0.3 + math.random() * 2, function()
+    if session.host ~= who or TEST.on then return end
+    local since = GetTime() - math.max(0, math.min(3600, away)) - 20
+    -- t = wann geantwortet (nil: vor unserem eigenen /reload - dann nur, wenn der Host lange weg war, also abgestuerzt ist)
+    local function New(t) if t then return t >= since end return away > 300 end
+    for idx, it in pairs(session.items) do
+      if it.state ~= "done" then -- (auch "ready": der Host kann nach einem Absturz noch bei der Abstimmung stehen; die anderen ueberhoeren es)
+        local k, v = it.responses[ME], type(it.votes) == "table" and it.votes[ME] or nil
+        if k and New(it.mineAt) then
+          SSendLatest(format("RESP\t%d\t%s\t%s\t%s", idx, k, it.equip and it.equip[ME] or "", it.notes and it.notes[ME] or ""),
+            format("RESP\t%d\t", idx))
+        end
+        if (v or it.cvAt) and New(it.cvAt) and NL.CanVote(ME) then SSendLatest(format("CV\t%d\t%s", idx, v or "-"), format("CV\t%d\t", idx)) end
+      end
+    end
+  end)
+end
+-- Schickt er seine Antworten und Stimmen nach unserem Neuladen selbst noch einmal (ab 0.64.1, nicht offline)? Dann muessen wir sie niemandem
+-- sonst glauben, auch keinem mit Loot-Rechten
+function NL.SendsSelf(name)
+  local v = NL.versions[name] or (type(NexLootDB.vers) == "table" and NexLootDB.vers[name])
+  if name == ME or type(v) ~= "table" or NL.VerNum(v.v) < NL.VerNum("0.64.1") then return false end
+  local u = UnitOf(name)
+  return u ~= nil and (not UnitIsConnected or UnitIsConnected(u)) and true or false
+end
+-- Antworten aus einem Stand zu unserem Item uebernehmen; -> wie viele sich geaendert haben (ist es bei den anderen schon vergeben, schickt
+-- sie keiner mehr selbst: dann gilt der Stand)
+function NL.MergeResp(idx, cur, it)
+  local n = 0
+  for name, k in pairs(it.responses) do
+    if not NL.got[idx .. ":" .. name] and (cur.responses[name] == nil or it.state == "done" or not NL.SendsSelf(name)) then
+      local eq, nt = it.equip and it.equip[name], it.notes and it.notes[name]
+      if cur.responses[name] ~= k then
+        cur.responses[name] = k
+        n = n + 1
+        NL.SetExtra(cur, name, eq, nt)
+      elseif eq or nt then -- (gleiche Antwort: nur, was dazukommt)
+        NL.SetExtra(cur, name, eq or (cur.equip and cur.equip[name]), nt or (cur.notes and cur.notes[name]))
+      end
+    end
+  end
+  for name in pairs(it.acks) do if not cur.acks[name] then cur.acks[name] = true; n = n + 1 end end
+  for name in pairs(cur.responses) do
+    local key = idx .. ":" .. name
+    if NL.guess[key] and it.responses[name] == nil and not NL.got[key] then
+      cur.responses[name] = nil
+      NL.SetExtra(cur, name, nil, "")
+      n = n + 1
+    end
+  end
+  return n
+end
+-- Stand von jemandem ohne Loot-Rechte: kurz warten, ob noch einer mit Rechten hilft
+function NL.SnapHold(sn)
+  sn.hold = true
+  C_Timer.After(math.max(0.1, 7 - (GetTime() - (NL.sreqAt or 0))), function() NL.SnapDecide(sn) end)
+end
+function NL.SnapDecide(sn)
+  if snap ~= sn then return end -- (inzwischen hat jemand mit Rechten geholfen, oder die Session ist zu Ende)
+  if session.host and session.host ~= ME then snap = nil return end
+  local n, done, more, changed = 0, 0, false, false
+  for idx, it in pairs(sn.items) do
+    local cur = session.host and session.items[idx]
+    n = n + 1
+    if it.state == "done" then done = done + 1 end
+    if not cur or (it.state == "done" and cur.state ~= "done") then more = true end
+  end
+  if more then
+    local function Answer(ok)
+      NL.snapAsk = nil
+      if snap ~= sn then return end
+      if ok then return NL.SnapEnd(true) end
+      snap, NL.helpDone = nil, NL.sreqAt -- (nur einmal fragen)
+    end
+    NL.Confirm("snapany", T("%s hat noch den Stand deiner Loot-Session (Items: %d, davon vergeben: %d).\n\nNur wiederherstellen, wenn du die Session wirklich gerade geleitet hast.",
+      NL.ColorName(sn.from), n, done), function() Answer(true) end, function() Answer(false) end, "NexLoot - Session wiederherstellen",
+      { yes = "Wiederherstellen" })
+    NL.snapAsk = true
+    return
+  end
+  snap = nil
+  local other = {}
+  for idx, it in pairs(sn.items) do
+    local cur = session.items[idx]
+    if cur.id == it.id and (cur.state == "vote" or (cur.state == "ready" and NL.restoredAt and GetTime() - NL.restoredAt < 60)) then
+      for name, k in pairs(it.responses) do
+        if UnitOf(name) and not NL.IsAway(cur, name) and not NL.got[idx .. ":" .. name] and not NL.SendsSelf(name) then
+          if cur.responses[name] == nil then
+            cur.responses[name], cur.acks[name], changed = k, true, true
+            NL.guess[idx .. ":" .. name] = true
+            NL.SetExtra(cur, name, it.equip and it.equip[name], it.notes and it.notes[name])
+          elseif cur.responses[name] ~= k and name ~= ME then
+            other[#other + 1] = { name, cur.id, k }
+          end
+        end
+      end
+    end
+  end
+  -- umentschieden, waehrend wir weg waren (seine Version schickt es noch nicht selbst): nur ein Hinweis, wir aendern nichts
+  for i, o in ipairs(other) do
+    if i > 3 then break end
+    local _, link = GetInfo(o[2])
+    say(T("Während du weg warst, hat %s bei %s vielleicht „%s“ gewählt (laut %s). Frag im Zweifel kurz nach.", NL.ColorName(o[1]),
+      link or ("Item " .. o[2]), KeyText(o[3]), NL.ColorName(sn.from)))
+  end
+  if not changed then return end
+  NL.SaveSession()
+  HostCheckReady()
+  Refresh()
+  RefreshVote()
 end
 
 -- 0.62.11: Der Stand wird erst gebaut, wenn er wirklich rausgeht (vorher beim Anstehen: was bis dahin passierte, fehlte darin), und
 -- einer nach dem anderen. Endet die Session zwischendurch, geht der Rest nicht mehr raus.
 function SendSnapshot(target)
   if TEST.on or not session.host or not next(session.items) or not GroupChannel() then return end
-  snapSeen[target] = GetTime()
+  NL.SnapSeen(ME, target, session.host)
   for i = #midQueue, 1, -1 do -- (ein aelterer Stand fuer ihn, der noch wartet, ist ueberholt)
     if midQueue[i].snap == target then table.remove(midQueue, i) end
   end
@@ -438,15 +598,17 @@ end
 -- bricht die Uebertragung ab (der Absender ist weg): noch einmal fragen, hoechstens dreimal
 function NL.SnapWatch(sn)
   C_Timer.After(5, function()
-    if snap ~= sn then return end
+    if snap ~= sn or sn.hold then return end
     if GetTime() - sn.last < ((sn.host == ME) and 10 or 45) then return NL.SnapWatch(sn) end
     snap = nil
     NL.snapTry = (NL.snapTry or 0) + 1
     if NL.snapTry <= 3 then lastSReq = -1000; RequestSession(true) end
   end)
 end
-function NL.SnapEnd()
+function NL.SnapEnd(sure)
   NL.snapTry = 0
+  if snap and snap.by == "any" and not sure then return NL.SnapHold(snap) end -- 0.64.1
+  if snap and snap.by ~= "host" then NL.helpDone = NL.sreqAt end
   local later = snap and snap.later or {}
   local kept = ApplySnapshot()
   if not kept then return end
@@ -506,6 +668,15 @@ function ApplySnapshot()
   -- Kommt der Stand vom Host selbst, ist er massgeblich (korrigiert Veraltetes, z. B. nach
   -- Gruppen-Wiederbeitritt). Hilft ein Mitglied dem Host aus, wird nur ergaenzt.
   local authoritative = (sn.from == sn.host)
+  if not authoritative then
+    -- 0.64.1: Stimmen zaehlen nur von Leuten mit dem Recht "Loot Council". Wer sie selbst noch einmal schickt (solange das Item nicht vergeben
+    -- ist), fuer den glauben wir niemand anderem
+    for idx, it in pairs(sn.items) do
+      for v in pairs(type(it.votes) == "table" and it.votes or {}) do
+        if not NL.CanVote(v) or (it.state ~= "done" and session.items[idx] and NL.SendsSelf(v)) then it.votes[v] = nil end
+      end
+    end
+  end
   local changed = 0
   for idx, it in pairs(sn.items) do
     local cur = session.items[idx]
@@ -513,30 +684,26 @@ function ApplySnapshot()
       session.items[idx] = it
       changed = changed + 1
     elseif authoritative then
-      it.requested = cur.requested
+      it.requested, it.mineAt, it.cvAt = cur.requested, cur.mineAt, cur.cvAt
       if cur.sending and it.state == "vote" then it.sending = cur.sending; it.responses[ME] = cur.responses[ME] end -- (0.62.11: eigene Antwort noch unterwegs)
       session.items[idx] = it
       changed = changed + 1
     elseif (STATE_RANK[it.state] or 0) > (STATE_RANK[cur.state] or 0) then
       cur.state, cur.winner, cur.result, cur.suggest = it.state, it.winner, it.result, it.suggest
-      NL.MergeExtra(cur, it)
+      NL.MergeResp(idx, cur, it) -- 0.64.1: auch die Antworten (nach einem Absturz fehlten sie beim Host)
       if it.rolls then cur.rolls = it.rolls end
       changed = changed + 1
     elseif sn.host == ME and (cur.state == "vote" or (cur.state == "ready" and NL.restoredAt and GetTime() - NL.restoredAt < 60))
       and (it.state == "vote" or it.state == "ready") then -- (0.62.11: auch, wenn die Zeit eben ablief)
       -- wir sind der Host und waren kurz weg: Stimmen aus der Zwischenzeit uebernehmen
-      for n, k in pairs(it.responses) do
-        if cur.responses[n] ~= k then cur.responses[n] = k; changed = changed + 1 end
-      end
-      for n in pairs(it.acks) do
-        if not cur.acks[n] then cur.acks[n] = true; changed = changed + 1 end
-      end
-      NL.MergeExtra(cur, it, true)
+      changed = changed + NL.MergeResp(idx, cur, it)
     end
     if cur and not authoritative and type(it.away) == "table" and type(cur.away) ~= "table" then cur.kt, cur.away = it.kt, it.away end -- 0.60.0
     if cur and not authoritative and type(it.votes) == "table" then -- 0.50: Stimmen aus der Zwischenzeit ergaenzen
       cur.votes = type(cur.votes) == "table" and cur.votes or {}
-      for v, c in pairs(it.votes) do if cur.votes[v] == nil then cur.votes[v] = c; changed = changed + 1 end end
+      for v, c in pairs(it.votes) do -- (0.64.1: auch umentschieden - ausser es kam seitdem direkt von ihm)
+        if cur.votes[v] ~= c and not NL.gotV[idx .. ":" .. v] then cur.votes[v] = c; changed = changed + 1 end
+      end
     end
   end
   if authoritative then

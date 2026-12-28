@@ -1,6 +1,16 @@
 NexLoot - Änderungen
 =====================
 
+0.64.1
+  * Sicherheit: NexLoot prüft jetzt bei jeder Nachricht genauer, wer sie geschickt hat und ob er das darf. Bitte alle aktualisieren,
+    am wichtigsten ist es für alle, die Sessions leiten. Alte und neue Version laufen weiter zusammen im selben Raid.
+  * Lädt der Host mitten in der Session neu, schickt jeder seine Antworten und Stimmen aus der Zwischenzeit von selbst noch einmal.
+    Ist sein Spiel abgestürzt, sind danach auch alle Antworten wieder da. Bisher fehlten sie dann manchmal.
+  * Ändert jemand die Berechtigungen, sehen das alle Offiziere als Zeile im Chat. Weitergeben kann sie nur noch, wer sie auch ändern darf.
+  * Hat der Host ein vergebenes Item nicht selbst in der Tasche, geht der vor, der es laut Beute-Chat gelootet hat.
+  * Entfernt: eine fest eingebaute Ausnahme für einen Test-Charakter aus der Beta. Rechte gibt es wie bisher über den Gildenrang oder
+    einzeln unter /nex rechte.
+
 0.64.0
   * Neu: Boss-Rekorde. Nach jedem Boss im Raid zeigt NexLoot eure Zeit groß oben im Bild: erster Kill, neuer Gildenrekord und wie
     viel schneller, oder wie weit ihr weg wart. Dazu eine Zeile im Chat, die nur du siehst.

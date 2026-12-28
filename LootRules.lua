@@ -820,6 +820,7 @@ function NL.RestoreSession()
   end
   session.host, session.items, session.sid, session.name = ME, sv.items, sv.sid, sv.name
   NL.restoredAt = GetTime() -- 0.62.11
+  NL.awaySec = math.max(0, time() - (tonumber(sv.at) or time())) -- 0.64.1: so lange waren wir weg (SREQ)
   session.shost, session.prev = sv.shost, sv.prev
   hostNext = math.max(hostNext, tonumber(sv.next) or 0)
   local voting = false
