@@ -108,7 +108,7 @@ function NL.OpsFrom(who, text)
   for op in string.gmatch(text or "", "[^;]+") do
     local f = { strsplit(",", op) }
     local k, ok = f[1]
-    local by = ((k == "Q" or k == "K") and (f[4] or "")) or (k == "AF" and f[7]) or (k == "MV" and f[5]) or nil
+    local by = ((k == "Q" or k == "K") and (f[4] or "")) or (k == "AF" and f[7]) or (k == "MV" and f[5]) or (k == "RT" and (f[3] or "")) or nil
     if k == "Q" or k == "K" then ok = Canon(by) == who
     else ok = (edit or NL.F_OPS[k]) and (not by or by == "" or Canon(by) == who) end
     if ok then out[#out + 1] = op else cut = true end
@@ -766,7 +766,10 @@ function NL.ApplyWebData()
     for k, v in pairs(type(ch.c) == "table" and ch.c or {}) do if RESP_BY_KEY[k] and NL.HexRGB(v) then cc[k] = v:lower() end end
     NexLootDB.choices = { rev = tonumber(ch.rev), at = tonumber(ch.at) or 0, by = type(ch.by) == "string" and ch.by or "?", l = l, c = cc }
   end
-  for _, m in ipairs(NL.ReadWipes(w.wipes)) do NL.AddWipe(m) end
+  NL.webHist = nil
+  for _, m in ipairs(NL.ReadWipes(w.wipes)) do
+    if NL.IsHistMark(m) then NL.webHist = NL.webHist or {}; NL.webHist[#NL.webHist + 1] = m else NL.AddWipe(m) end -- 0.65.0 (Coins.lua)
+  end
   NL.PruneWipedSessions()
   for _, e in ipairs(type(w.sessions) == "table" and w.sessions or {}) do
     if type(e) == "table" and tonumber(e.sid) and e.host then

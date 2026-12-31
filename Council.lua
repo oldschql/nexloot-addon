@@ -131,13 +131,17 @@ function NL.LootOf(name) return NL.LootIndex()[NL.MainOf(name)] or {} end
 -- Reroll: alles eines alten Charakters zaehlt beim neuen (NL.MainOf).
 --   by[Name][Abend] = true (dabei) / "b" (Ersatzbank); auto = wie aufgezeichnet; fix[Name][Abend] = neueste Aenderung;
 --   start[Abend] = Beginn, first[Abend] = erste Session, names[Abend] = Namen der Sessions, nfix[Name] = geaenderte Abende
+-- 0.65.0: Kleine Raids (Sessions mit weniger als 15 Leuten, z. B. ein 10er): small[Abend] = true, wenn es an dem Abend nur solche gab. Der
+-- Abend zaehlt dann nur fuer die, die mit waren (oder auf der Ersatzbank) - die anderen koennen nichts dafuer, dass nur 10 mitkoennen.
+-- Setzt ein Offizier dort jemanden von Hand auf "nicht dabei" (fest eingeplant, nicht gekommen), zaehlt es als 0: zero[Name][Abend] = true.
+NL.ATT_SMALL = 15
 function NL.AttIndex()
-  if not NexLootDB then return { days = 0, by = {}, start = {}, auto = {}, fix = {}, first = {}, names = {}, nfix = {} } end
+  if not NexLootDB then return { days = 0, by = {}, start = {}, auto = {}, fix = {}, first = {}, names = {}, nfix = {}, small = {}, zero = {} } end
   local list = NL.Sessions()
   local key = format("%d:%d:%d", #list, NexLootDB.rev or 0, math.floor(time() / 600))
   if NL.attIdx and NL.attIdx.key == key and not NL.attDirty then return NL.attIdx end
   NL.attDirty = nil
-  local days, first, names, auto, cut = {}, {}, {}, {}, time() - NL.LOOT_DAYS * 86400
+  local days, first, names, auto, small, cut = {}, {}, {}, {}, {}, time() - NL.LOOT_DAYS * 86400
   local function put(n, d, v)
     if type(n) ~= "string" or n == "" then return end
     n = NL.MainOf(n)
@@ -151,7 +155,9 @@ function NL.AttIndex()
       if not days[d] or t < days[d] then days[d], first[d] = t, e end -- Beginn des Abends (frueheste Session)
       names[d] = names[d] or {}
       if e.name and e.name ~= "" then table.insert(names[d], e.name) end
-      for n in pairs(e.members) do put(n, d, true) end
+      local size = 0
+      for n in pairs(e.members) do put(n, d, true); size = size + 1 end
+      small[d] = (small[d] ~= false and size < NL.ATT_SMALL) -- (ein grosser Raid an dem Abend: zaehlt fuer alle)
       for n in pairs(type(e.bench) == "table" and e.bench or {}) do put(n, d, "b") end -- 0.50: Ersatzbank zaehlt als dabei
     end
   end
@@ -181,7 +187,7 @@ function NL.AttIndex()
       end
     end
   end
-  local by, nfix = {}, {}
+  local by, nfix, zero = {}, {}, {}
   for n, m in pairs(auto) do
     by[n] = {}
     for d, v in pairs(m) do by[n][d] = v end
@@ -192,6 +198,7 @@ function NL.AttIndex()
       if v == 0 or v == 1 or v == 2 then
         by[n] = by[n] or {}
         by[n][d] = (v == 1) or (v == 2 and "b") or nil
+        if v == 0 then zero[n] = zero[n] or {}; zero[n][d] = true end -- 0.65.0
         nfix[n] = (nfix[n] or 0) + 1
       end
     end
@@ -199,35 +206,37 @@ function NL.AttIndex()
   end
   local nd = 0
   for _ in pairs(days) do nd = nd + 1 end
-  NL.attIdx = { key = key, days = nd, by = by, start = days, auto = auto, fix = fix, first = first, names = names, nfix = nfix }
+  NL.attIdx = { key = key, days = nd, by = by, start = days, auto = auto, fix = fix, first = first, names = names, nfix = nfix, small = small, zero = zero }
   return NL.attIdx
 end
 -- Prozent, Abende dabei, Abende, die fuer ihn zaehlen (nil, wenn es keine gibt), Beitritt (nur wenn er Abende
--- weglaesst), davon auf der Ersatzbank, davon von Hand geaendert
+-- weglaesst), davon auf der Ersatzbank, davon von Hand geaendert, davon kleine Raids (0.65.0)
 function NL.Attendance(name)
   local a = NL.AttIndex()
   if a.days == 0 then return nil, 0, 0 end
   name = NL.MainOf(name)
   local mine, j = a.by[name] or {}, NL.Joined(name)
-  local n, tot, nb = 0, 0, 0
+  local n, tot, nb, ns, nj = 0, 0, 0, 0, 0
   for d, t0 in pairs(a.start) do
     if mine[d] then
       n, tot = n + 1, tot + 1
       if mine[d] == "b" then nb = nb + 1 end
-    elseif not j or t0 >= j then
-      tot = tot + 1
+      if a.small[d] then ns = ns + 1 end
+    elseif not a.small[d] or (a.zero[name] and a.zero[name][d]) then -- 0.65.0: ein 10er ohne ihn zaehlt fuer ihn nicht
+      if not j or t0 >= j then tot = tot + 1 else nj = nj + 1 end
     end
   end
   if tot == 0 then return nil, 0, 0 end
-  return math.floor(n * 100 / tot + 0.5), n, tot, (j and tot < a.days) and j or nil, nb, a.nfix[name] or 0
+  return math.floor(n * 100 / tot + 0.5), n, tot, (nj > 0) and j or nil, nb, a.nfix[name] or 0, ns
 end
 -- Zeilen fuer Tooltips (Council, Datenbank): Dabei, davon Ersatzbank, ab dem Beitritt
 function NL.AddAttTip(name)
-  local pct, have, days, joined, nb, nf = NL.Attendance(name)
+  local pct, have, days, joined, nb, nf, ns = NL.Attendance(name)
   local from = NL.MovedFrom(NL.MainOf(name))
   if #from > 0 then GameTooltip:AddLine(T("Zählt mit: %s (alter Charakter)", table.concat(from, ", ")), 0.6, 0.6, 0.6, true) end
   if not pct then return end
   GameTooltip:AddLine(T("Dabei: %d von %d Raidabenden (%d %%)", have, days, pct), 0.8, 0.8, 0.8)
+  if ns and ns > 0 then GameTooltip:AddLine(T("davon %d im 10er", ns), 0.6, 0.6, 0.6) end -- 0.65.0
   if nb and nb > 0 then GameTooltip:AddLine(T("davon %d auf der Ersatzbank", nb), 0.6, 0.6, 0.6) end
   if nf and nf > 0 then GameTooltip:AddLine(T("%d × von Hand geändert", nf), 0.6, 0.6, 0.6) end
   if joined then GameTooltip:AddLine(T("Zählt erst ab dem Beitritt am %s", date("%d.%m.", joined)), 0.6, 0.6, 0.6) end
@@ -384,7 +393,7 @@ function NL.AllMemberOps()
 end
 -- Voll-Abgleich: Operationen, die erst nach den Sessions angewendet werden (SM, AF), Beitritte (J), Rerolls (MV)
 function NL.PendingOp(p, t)
-  local k = (t[1] == "SM" and "sm") or (t[1] == "J" and "j") or (t[1] == "AF" and "af") or (t[1] == "MV" and "mv")
+  local k = (t[1] == "SM" and "sm") or (t[1] == "J" and "j") or (t[1] == "AF" and "af") or (t[1] == "MV" and "mv") or (t[1] == "RT" and "rt")
   if k then
     p[k] = p[k] or {}
     p[k][#p[k] + 1] = t
@@ -395,6 +404,7 @@ function NL.FinishPending(p)
   for _, t in ipairs(p.af or {}) do NL.ApplyFixOp(t) end
   for _, t in ipairs(p.j or {}) do NL.ApplyJoinOp(t) end
   for _, t in ipairs(p.mv or {}) do NL.ApplyMoveOp(t) end
+  for _, t in ipairs(p.rt or {}) do NL.ApplyRcText(t) end -- 0.65.0
 end
 
 ---------------------------------------------------------------
@@ -442,7 +452,8 @@ function NL.SetFix(name, d, v)
   return true
 end
 -- Raidabende der letzten 4 Wochen fuer einen Spieler (neueste zuerst):
---   { d, t (Beginn), names = "Kern, Onyxia", auto = true/"b"/nil, fix = { v, at, by } oder nil, now = true/"b"/nil, before = vor dem Beitritt }
+--   { d, t (Beginn), names = "Kern, Onyxia", auto = true/"b"/nil, fix = { v, at, by } oder nil, now = true/"b"/nil, before = vor dem Beitritt,
+--     small = nur kleine Raids an dem Abend (0.65.0) }
 function NL.AttNights(name)
   local a, out = NL.AttIndex(), {}
   name = NL.MainOf(name)
@@ -451,7 +462,7 @@ function NL.AttNights(name)
     local f = a.fix[name] and a.fix[name][d]
     if f and tonumber(f.v) == -1 then f = nil end
     out[#out + 1] = { d = d, t = t0, names = table.concat(a.names[d] or {}, ", "), auto = a.auto[name] and a.auto[name][d],
-      fix = f, now = a.by[name] and a.by[name][d], before = j ~= nil and t0 < j }
+      fix = f, now = a.by[name] and a.by[name][d], before = j ~= nil and t0 < j, small = a.small[d] or nil }
   end
   table.sort(out, function(x, y) return x.t > y.t end)
   return out
@@ -718,10 +729,11 @@ end
 -- Fenster "Anwesenheit": die Raidabende der letzten 4 Wochen eines Spielers, Offiziere koennen jeden Abend aendern
 NL.ATT_ROWS = 14
 local function AttState(v) if v == true then return 1 elseif v == "b" then return 2 end return 0 end
-local function AttText(v, before)
-  if v == true then return "|cff55ff55" .. T("dabei") .. "|r" end
+local function AttText(v, before, small)
+  if v == true then return "|cff55ff55" .. T("dabei") .. "|r" .. (small and "  |cff888888" .. T("(10er)") .. "|r" or "") end
   if v == "b" then return "|cff59a6ff" .. T("Ersatzbank") .. "|r" end
   if before then return "|cff888888" .. T("vor dem Beitritt") .. "|r" end
+  if small then return "|cff888888" .. T("nicht dabei (10er, zählt nicht)") .. "|r" end -- 0.65.0
   return "|cffff6060" .. T("nicht dabei") .. "|r"
 end
 function NL.BuildAttWin()
@@ -783,10 +795,11 @@ function NL.RefreshAttWin()
   if not (w and w.name) then return end
   local name, officer = w.name, CanEditDB(ME) and not TEST.on
   local nights = NL.AttNights(name)
-  local pct, have, tot, joined, nb, nf = NL.Attendance(name)
+  local pct, have, tot, joined, nb, nf, ns = NL.Attendance(name)
   w.head:SetText(ColorName(name))
   local parts, more = {}, {}
   if pct then parts[1] = T("Dabei: %d von %d Raidabenden (%d %%)", have, tot, pct) end
+  if ns and ns > 0 then parts[#parts + 1] = T("davon %d im 10er", ns) end -- 0.65.0
   if nb and nb > 0 then parts[#parts + 1] = T("davon %d auf der Ersatzbank", nb) end
   if nf and nf > 0 then parts[#parts + 1] = T("%d × von Hand geändert", nf) end
   local from = NL.MovedFrom(name)
@@ -796,14 +809,15 @@ function NL.RefreshAttWin()
   w.sum2:SetText(table.concat(more, " · "))
   w.sum2:SetShown(#more > 0)
   local top = (#more > 0) and -100 or -84
-  local shown = math.min(#nights, NL.ATT_ROWS)
+  local shown, small = math.min(#nights, NL.ATT_ROWS), false
+  for i = 1, shown do if nights[i].small then small = true end end
   for i, r in ipairs(w.rows) do
     local x = nights[i]
     if x and i <= shown then
       r.night = x
       r.day:SetText(date("%d.%m.", x.t))
       r.sess:SetText(x.names ~= "" and x.names or "")
-      local s = AttText(x.now, x.before)
+      local s = AttText(x.now, x.before, x.small and (x.now or not (x.fix and tonumber(x.fix.v) == 0)))
       if x.fix then
         s = s .. "  |cff888888" .. T("(geändert%s)", x.fix.by and (" " .. T("von %s", (x.fix.by:match("^(%S+)") or x.fix.by))) or "") .. "|r"
       end
@@ -822,14 +836,15 @@ function NL.RefreshAttWin()
   w.foot:SetPoint("TOPLEFT", 14, y)
   NL.SetT(w.foot, officer and "Gilt für alle, auch in der Webapp. „Nicht dabei“ zählt den Abend als 0, „wie aufgezeichnet“ nimmt die Änderung zurück."
     or "Ändern können Gildenmeister und Offiziere (Rechtsklick in der Datenbank).")
-  w:SetHeight(-y + 54)
+  if small then w.foot:SetText((w.foot:GetText() or "") .. "\n" .. T("Ein kleiner Raid (10er) zählt nur für die, die mit waren.")) end -- 0.65.0
+  w:SetHeight(-y + (small and 66 or 54))
 end
 -- Knopf "Ändern" an einem Abend
 function NL.AttPick(btn, x)
   local w = NL.attWin
   if not (w and w.name and x) then return end
   local cur = x.fix and tonumber(x.fix.v) or nil
-  local autoTxt = (x.auto == true and T("dabei")) or (x.auto == "b" and T("Ersatzbank")) or (x.before and T("vor dem Beitritt")) or T("nicht dabei")
+  local autoTxt = (x.auto == true and T("dabei")) or (x.auto == "b" and T("Ersatzbank")) or (x.before and T("vor dem Beitritt")) or T(x.small and "10er, zählt nicht" or "nicht dabei")
   local e = {
     { text = "|cff55ff55" .. T("dabei") .. "|r", value = 1, active = cur == 1 },
     { text = "|cff59a6ff" .. T("Ersatzbank") .. "|r", value = 2, active = cur == 2 },
@@ -840,7 +855,7 @@ function NL.AttPick(btn, x)
     if v == nil or v == false then return end
     if v == -1 and not x.fix then return end
     if v ~= -1 and x.fix and tonumber(x.fix.v) == v then return end
-    if v ~= -1 and not x.fix and AttState(x.auto) == v then return end -- (schon so aufgezeichnet)
+    if v ~= -1 and not x.fix and AttState(x.auto) == v and not (x.small and v == 0) then return end -- (schon so aufgezeichnet; 0.65.0: beim 10er zaehlt es erst von Hand)
     if NL.SetFix(w.name, x.d, v) then NL.RefreshAttWin() end
   end, { width = 220, right = true })
 end

@@ -77,7 +77,7 @@ local pairs, ipairs, next, type, tostring, tonumber, select, unpack, math, strin
 
 ADDON = ...
 PREFIX = "NEXLOOT"
-VERSION = "0.64.1"
+VERSION = "0.65.0"
 ACK_GRACE = 4 -- Sekunden, die der Host nach dem Posten auf Rueckmeldungen wartet
 ME = UnitName("player") or "?" -- wird nach dem Login auf "Vorname Nachname" gesetzt
 UpdateME = nil
@@ -327,6 +327,9 @@ function ApplyOp(op)
       t = tonumber(t[2]), name = t[3], id = tonumber(t[4]), cost = tonumber(t[5]), key = t[6], s = tonumber(t[7]),
       why = (t[8] and t[8] ~= "") and t[8] or nil,
     }
+    -- 0.65.0: ein alter Eintrag (in der Webapp geaendert) kommt an die Stelle, an die er nach der Zeit gehoert - eine neue Vergabe immer ans Ende
+    local v, at = db.history[#db.history - 1], tonumber(t[2])
+    if v and time() - at > 600 and (v.t or 0) - at > 600 then NL.HistInsert(table.remove(db.history)) end
   elseif t[1] == "Q" then -- 0.23: Wipe-Passwort (nur vom Gildenmeister): Q,<Stand>,<Pruefsumme>,<Name>,<Zeit>
     NL.ApplyWipePw(t)
   elseif t[1] == "K" then -- 0.25: Namen und Farben der Auswahl (aeltere Versionen ignorieren "K")
@@ -343,6 +346,8 @@ function ApplyOp(op)
     NL.ApplyFixOp(t)
   elseif t[1] == "MV" then -- 0.50: Reroll - alter Charakter zaehlt fuer den neuen
     NL.ApplyMoveOp(t)
+  elseif t[1] == "RT" then -- 0.65.0: Text beim Bereitschaftscheck (ConsReady.lua)
+    NL.ApplyRcText(t)
   elseif t[1] == "R" and tonumber(t[2]) then
     local i = NL.HistFind(tonumber(t[2]), tonumber(t[3]), t[4], tonumber(t[5])) -- 0.62.11: genau der gemeinte Eintrag
     if tonumber(t[3]) then NL.histGone[t[3] .. "," .. tostring(t[4]) .. "," .. tostring(t[5])] = true end
@@ -812,6 +817,7 @@ function FullSync(force, ch, target)
   for _, op in ipairs(NL.AllMemberOps()) do ops[#ops + 1] = op end -- 0.50: Anwesenheit
   for _, op in ipairs(NL.AllJoinOps()) do ops[#ops + 1] = op end -- 0.50: Beitritte
   for _, op in ipairs(NL.AllMoveOps()) do ops[#ops + 1] = op end -- 0.50: Rerolls
+  ops[#ops + 1] = NL.RcTextOp() -- 0.65.0: Text beim Bereitschaftscheck (nil: keiner)
   local chunks = Chunks(ops)
   NL.SendPerm(ch)
   Send(format("SB\t%d\t%d\t%d\t%s", db.rev, force and 1 or 0, #chunks, target or ""), true, ch)

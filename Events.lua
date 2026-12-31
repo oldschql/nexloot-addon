@@ -205,6 +205,7 @@ ev:SetScript("OnEvent", function(_, event, ...)
     end
     NexLootDB.undo = nil -- 0.56.6: Coins-Protokoll (nur fuer "1 Tag zuruecksetzen" der Coins) gibt es nicht mehr
     NL.InitGuild() -- 0.29
+    NL.DropHistMarks() -- 0.65.0
     NL.ApplyWebData()
     NL.UseChoices()
     NL.ApplyScales()
@@ -236,6 +237,7 @@ ev:SetScript("OnEvent", function(_, event, ...)
           age >= 172800 and T("%d Tagen", math.floor(age / 86400)) or T("%d Std.", math.floor(age / 3600))))
       end
     end)
+    if NL.webHist then C_Timer.After(40, function() NL.ApplyWebHist() end) end -- 0.65.0: in der Webapp entfernte Eintraege der Historie
     C_Timer.NewTicker(30, function() NL.TradeCheck(); NL.CheckHostGone() end)
     -- 0.29: Gildenliste (Offiziere) regelmaessig auffrischen; eigene Infos an die Gilde; Offiziere fragen alle nach ihren Infos
     C_Timer.NewTicker(NL.ROSTER_EVERY, NL.RosterTick)

@@ -159,6 +159,15 @@ do
     if db then if db.rcme == false then db.rcme = nil else db.rcme = false end end
     NL.RefreshOptions()
   end)
+  u.rcTx = FlatButton(K, "Text für alle ...", 104, 20) -- 0.65.0: Text beim Bereitschaftscheck (nur Offiziere, gilt fuer alle)
+  u.rcTx:SetPoint("RIGHT", u.rcOn, "LEFT", 1, 0)
+  u.rcTx:SetScript("OnClick", function() NL.ShowRcText() end)
+  u.rcTx.tipKeep = true -- (der Text der Gilde: nicht uebersetzen)
+  u.rcTx:Tip("ANCHOR_RIGHT", function()
+    local txt = NL.RcText()
+    return "Text beim Bereitschaftscheck", (txt ~= "") and T("Jetzt: „%s“. Den sehen alle im Raid mit NexLoot ab 0.65.0.", txt)
+      or T("Steht beim Bereitschaftscheck groß im Bild, bei allen im Raid. Zum Beispiel „Check Mobtype“. Zurzeit aus.")
+  end)
   u.crSrc = K:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall") -- 0.56.9: woher deine Pflichtliste kommt
   u.crSrc:SetPoint("TOPLEFT", RX, -206)
   u.crSrc:SetWidth(CW)
@@ -337,6 +346,7 @@ do
     local qb = NL.ConsQuietBy and NL.ConsQuietBy() -- 0.56.15: Raidleitung hat die Hinweise ausgeschaltet
     if qb == ME then u.crSrc:SetText(T("Im Raid ausgeschaltet - von dir als Raidleiter (/nex cons raid an)"))
     elseif qb then u.crSrc:SetText(T("Im Raid ausgeschaltet von %s (Raidleitung)", qb:match("^[^-]+") or qb)) end
+    u.rcTx:SetShown(off) -- 0.65.0
     u.right:SetShown(off)
     u.welc:SetShown(off)
     if not off then return end

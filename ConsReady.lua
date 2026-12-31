@@ -33,6 +33,7 @@ NL.rc = { busy = setmetatable({}, { __mode = "k" }), rows = {}, heads = {}, icon
 local RC = NL.rc
 local RED, ORANGE, GREEN = { 1, 0.42, 0.38 }, { 1, 0.66, 0.22 }, { 0.40, 0.85, 0.45 }
 local GOLD, OPT = { 1, 0.82, 0.2 }, { 0.55, 0.62, 0.78 } -- 0.57.0: Pflicht hervorgehoben / optional
+local GEMC = { 0.41, 0.80, 0.94 } -- 0.65.0: Mana Gems (Farbe der Magier)
 local LIST_W, ROW_H, ICON, STEP = 500, 36, 40, 46 -- (Leiste: 0.56.17 enger, vorher 64; 0.56.18 alle Spalten gleich, 46)
 local WAIT, WAIT_FOOD = 2, 12 -- Sekunden gesperrt nach einem Klick (Essen: 10 s sitzen, bis "Satt" kommt)
 
@@ -183,6 +184,112 @@ function NL.RcAlt(r)
   end
   return out
 end
+---------------------------------------------------------------
+-- 0.65.0: Mana Gems (Magier): welche fehlen in der Tasche? Im Fenster mit einem Knopf, der sie herstellt (sicherer Knopf, type "spell"; 3 s
+-- Zauberzeit). Vier verschiedene, von jedem kann man einen haben, jeder ein eigener Zauber; nach einmal benutzen ist er weg, und Beschworenes
+-- verschwindet, wenn man laenger als 15 Minuten ausgeloggt ist. Die zwei besten, die du kannst, oeffnen das Fenster beim Bereitschaftscheck,
+-- die kleineren stehen als "optional" dabei. Offiziere: wem einer fehlt, steht unter "Vorrat knapp" (ConsEval, NL.GemsFor).
+---------------------------------------------------------------
+NL.GEMS = { { id = 8008, sp = 10054, l = 58, n = "Mana Ruby" }, { id = 8007, sp = 10053, l = 48, n = "Mana Citrine" },
+  { id = 5513, sp = 3552, l = 38, n = "Mana Jade" }, { id = 5514, sp = 759, l = 28, n = "Mana Agate" } }
+for _, g in ipairs(NL.GEMS) do g.s = { k = "G", on = true, p = g.id, n = g.n } end
+local WAIT_CAST = 3.4 -- Sekunden gesperrt nach dem Klick (3 s Zauberzeit)
+local function KnowsSpell(id, lvl) -- (laesst es sich nicht pruefen: nach der Stufe)
+  local asked = false
+  for i = 1, 3 do
+    local f = (i == 1 and IsPlayerSpell) or (i == 2 and IsSpellKnown) or (i == 3 and C_SpellBook and C_SpellBook.IsSpellKnown) or nil
+    if f then
+      local ok, v = pcall(f, id)
+      if ok then
+        asked = true
+        if Plain(v) then return true end
+      end
+    end
+  end
+  return not asked and ((UnitLevel and tonumber(Plain(UnitLevel("player")))) or 0) >= lvl
+end
+function NL.GemSlot(g) -- (Name in der Sprache des Spiels, sobald es ihn kennt)
+  local n = NL.ConsName(g.id)
+  g.s.n = n:find("^Item %d") and g.n or n
+  return g.s
+end
+function NL.GemList() -- eigene: { { g, n = Anzahl in der Tasche, req = einer der zwei besten } }, nur Zauber, die du kannst
+  local _, cls = UnitClass("player")
+  local out = {}
+  if cls ~= "MAGE" then return out end
+  for _, g in ipairs(NL.GEMS) do
+    if KnowsSpell(g.sp, g.l) then out[#out + 1] = { g = g, n = Count(g.id), req = #out < 2 } end
+  end
+  return out
+end
+function NL.GemMissText() -- "Mana Ruby, Mana Citrine" (von den zwei besten) oder nil
+  local m = {}
+  for _, x in ipairs(NL.GemList()) do if x.req and x.n == 0 then m[#m + 1] = NL.GemSlot(x.g).n end end
+  return (#m > 0) and table.concat(m, ", ") or nil
+end
+-- die zwei besten Mana Gems eines Magiers im Raid (andere: nach der Stufe; Mana Agate meldet die Tasche nicht)
+function NL.GemsFor(name)
+  local out = {}
+  if name == ME then
+    for _, x in ipairs(NL.GemList()) do if x.req and NL.CONS[x.g.id] then out[#out + 1] = x.g end end
+    return out
+  end
+  if NL.ClassFor(name) ~= "MAGE" then return out end
+  local unit = UnitOf(name)
+  local lvl = unit and UnitLevel and tonumber(Plain(UnitLevel(unit))) or 0
+  for _, g in ipairs(NL.GEMS) do if lvl >= g.l and NL.CONS[g.id] and #out < 2 then out[#out + 1] = g end end
+  return out
+end
+-- wem im Raid fehlt einer? "Anna (Mana Ruby), Bob (Mana Ruby, Mana Citrine)" oder nil - nur, wer seinen Vorrat gemeldet hat
+function NL.GemsMissing()
+  local l = {}
+  for _, name in ipairs(NL.ConsRaidNames()) do
+    local bag, m = (name == ME) and NL.ConsBagScan() or (NL.consBag[name] or {}).c, {}
+    for _, g in ipairs(bag and NL.GemsFor(name) or {}) do if (tonumber(bag[g.id]) or 0) == 0 then m[#m + 1] = NL.GemSlot(g).n end end
+    if #m > 0 then l[#l + 1] = (name:match("^(%S+)") or name) .. " (" .. table.concat(m, ", ") .. ")" end
+  end
+  return (#l > 0) and table.concat(l, ", ") or nil
+end
+local function GemRows()
+  local rows = {}
+  for k, x in ipairs(NL.GemList()) do
+    if x.n == 0 then
+      rows[#rows + 1] = { s = NL.GemSlot(x.g), st = "miss", sec = "miss", id = x.g.id, show = x.g.id, spell = x.g.sp, gem = true, n = 0, i = 900 + k, req = x.req }
+    end
+  end
+  return rows
+end
+-- nach dem Klick sind alle Mana-Gem-Knoepfe gesperrt (man kann nur einen auf einmal zaubern), bis er fertig ist, abbricht oder nicht ging
+function NL.GemBusy(sec, but)
+  for _, g in ipairs(NL.GEMS) do
+    if g.sp ~= but then RC.busy[g.s] = sec and (GetTime() + sec) or nil end
+  end
+  if RC.w and RC.w:IsShown() and not Combat() then NL.RcRefresh() end
+end
+do -- Mana Gem hergestellt oder benutzt: dem Raid gleich melden (sonst hoechstens alle 30 s); wer den Bereitschaftscheck startet, erfaehrt am Ende, wem noch einer fehlt
+  local ev, mine, last = CreateFrame("Frame"), false, nil
+  for _, e in ipairs({ "BAG_UPDATE_DELAYED", "READY_CHECK", "READY_CHECK_FINISHED" }) do pcall(ev.RegisterEvent, ev, e) end
+  ev:SetScript("OnEvent", function(_, e, a1)
+    if not (NexLootDB and IsInRaid and IsInRaid()) or TEST.on then mine = false return end
+    if e == "BAG_UPDATE_DELAYED" then
+      local t = {}
+      for _, x in ipairs(NL.GemList()) do t[#t + 1] = x.n end
+      local sig = table.concat(t, ",")
+      if sig ~= last then
+        last = sig
+        if sig ~= "" then C_Timer.After(0.2, function() NL.ConsBagSend(false, true) end) end -- (schickt nur, wenn sich der Vorrat geaendert hat)
+      end
+    elseif e == "READY_CHECK" then
+      mine = NL.RcIsMe(Plain(a1))
+    elseif mine then
+      mine = false
+      C_Timer.After(1.5, function()
+        local txt = IsInRaid() and NL.GemsMissing()
+        if txt then say(T("Mana Gems fehlen noch: %s.", txt)) end
+      end)
+    end
+  end)
+end
 -- Zeilen des Fensters: je Platz der Pflichtliste, der fehlt (miss) oder bald ablaeuft (low) - 0.57.0: auch die optionalen
 -- (req = false). sec: "miss" (es gibt ein Item zum Klicken), "low", "none" (fehlt, geht gerade nicht). Reihenfolge: erst die
 -- Pflicht, dann optional; je: fehlt, laeuft bald ab, geht nicht - sonst wie die Liste.
@@ -215,8 +322,10 @@ function NL.RcRows()
       rows[#rows + 1] = r
     end
   end
+  for _, r in ipairs(GemRows()) do rows[#rows + 1] = r end -- 0.65.0: Magier
   table.sort(rows, function(a, b)
     if a.req ~= b.req then return a.req end
+    if (a.gem or false) ~= (b.gem or false) then return not a.gem end -- 0.65.0
     if ORDER[a.sec] ~= ORDER[b.sec] then return ORDER[a.sec] < ORDER[b.sec] end
     return a.i < b.i
   end)
@@ -236,6 +345,7 @@ end
 local function Name(id) return id and NL.ConsName(id) or "?" end
 local function Busy(r) local t = RC.busy[r.s] return t ~= nil and t > GetTime() end
 function NL.RcSubText(r)
+  if r.spell then return T("keins dabei") .. " · " .. T("3 Sek. zaubern, stehen bleiben") end -- 0.65.0
   local p = {}
   if r.id then
     local t = Name(r.id)
@@ -263,6 +373,7 @@ function NL.RcSubText(r)
 end
 local function BtnLabel(r)
   if Busy(r) then return r.food and "isst …" or "…" end
+  if r.spell then return "Herstellen" end -- 0.65.0
   if r.sec == "low" then return "Erneuern" end
   if r.food then return (NL.lang == "en") and "Eat" or "Essen" end
   if r.s.k == "A" then return "Anlegen" end -- 0.63.0
@@ -273,6 +384,12 @@ local function Tip(self)
   if not r then return end
   GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
   GameTooltip:SetText(NL.ConsSlotName(r.s))
+  if r.spell then -- 0.65.0: Mana Gem
+    GameTooltip:AddLine(NL.RcSubText(r), 1, 1, 1, true)
+    GameTooltip:AddLine(T("Klick: herstellen"), GREEN[1], GREEN[2], GREEN[3])
+    GameTooltip:Show()
+    return
+  end
   if r.req then GameTooltip:AddLine(T("Pflicht - zählt in der Bosskampf-Liste der Offiziere"), 1, 0.82, 0.2, true) -- 0.57.0
   else GameTooltip:AddLine(T("Optional - zählt nicht"), 0.6, 0.6, 0.7) end
   GameTooltip:AddLine(NL.RcSubText(r), 1, 1, 1, true)
@@ -295,18 +412,229 @@ end
 local function Arm(b, r)
   if Combat() then return false end
   b:SetAttribute("type", nil) -- (0.56.17: nur der Linksklick nimmt - Rechtsklick: Auswahl „dein Standard“)
-  if r and r.id then
+  if r and r.spell then -- 0.65.0: Mana Gem herstellen
+    b:SetAttribute("type1", "spell")
+    b:SetAttribute("spell", r.spell)
+    b:SetAttribute("item", nil)
+    b:SetAttribute("unit", nil)
+    b:SetAttribute("target-slot", nil)
+  elseif r and r.id then
     b:SetAttribute("type1", "item")
+    b:SetAttribute("spell", nil)
     b:SetAttribute("item", "item:" .. r.id)
     b:SetAttribute("unit", (not r.hand) and "player" or nil)
     b:SetAttribute("target-slot", r.hand)
   else
     b:SetAttribute("type1", nil)
+    b:SetAttribute("spell", nil)
     b:SetAttribute("item", nil)
     b:SetAttribute("unit", nil)
     b:SetAttribute("target-slot", nil)
   end
   return true
+end
+---------------------------------------------------------------
+-- 0.65.0: globaler Cooldown. Nach fast jedem Item sperrt WoW kurz alles andere (1,5 s). Das Fenster zeigt es wie die Aktionsleiste (dunkle Uhr
+-- auf den Symbolen), und der Knopf in der Liste fuellt sich, bis der naechste Klick geht. Bis 0.64.1 sah man davon nichts, und ein Klick in
+-- dieser Zeit nahm nichts, sperrte die Zeile aber noch einmal 2 s. Zauberzeit (Waffenstein, Mana Gem) und eigener Cooldown zaehlen genauso.
+---------------------------------------------------------------
+-- Zauber, an denen man den globalen Cooldown sieht: zwei nur dafuer (neuere / aeltere Clients), sonst einer, den jeder der Klasse kann
+local GCD_IDS = { 61304, 29515 }
+local GCD_CLASS = { WARRIOR = 6673, PALADIN = 635, HUNTER = 1978, ROGUE = 1752, PRIEST = 585, SHAMAN = 403, MAGE = 168, WARLOCK = 687, DRUID = 1126 }
+local function CdOf(fn, id) -- Beginn, Dauer oder nil (nicht lesbar)
+  if not (fn and id) then return nil end
+  local ok, a, b = pcall(fn, id)
+  if not ok then return nil end
+  if type(a) == "table" then a, b = a.startTime, a.duration end
+  a, b = tonumber(Plain(a)), tonumber(Plain(b))
+  if a and b then return a, b end
+end
+function NL.RcGcd() -- Beginn, Dauer (0 = frei) oder nil = das Spiel verraet ihn nicht
+  local S, D
+  local fn = (C_Spell and C_Spell.GetSpellCooldown) or GetSpellCooldown
+  for i = 1, 3 do
+    local a, b = CdOf(fn, GCD_IDS[i] or GCD_CLASS[select(2, UnitClass("player")) or ""])
+    if a and b <= 2 and (not S or a + b > S + D) then S, D = a, b end
+  end
+  if S and D > 0 then RC.gcdSeen = true end
+  if RC.guess and not RC.gcdSeen then return RC.guess[1], RC.guess[2] end -- (nur, wenn das Spiel ihn noch nie gezeigt hat)
+  return S, D
+end
+local function CastSpan() -- zauberst du gerade? Beginn, Dauer
+  local fn = UnitCastingInfo or CastingInfo
+  if not fn then return nil end
+  local ok, _, _, _, a, b = pcall(fn, "player")
+  a, b = ok and tonumber(Plain(a)) or nil, ok and tonumber(Plain(b)) or nil
+  if a and b and b > a then return a / 1000, (b - a) / 1000 end
+end
+function NL.RcCd(r) -- was sperrt einen Klick gerade am laengsten? Beginn, Dauer (oder nil), Rest in Sekunden
+  local now, S, D = GetTime(), nil, nil
+  local function add(a, b)
+    if a and b and b > 0 and a <= now + 0.5 and a + b > now and (not S or a + b > S + D) then S, D = a, b end
+  end
+  add(NL.RcGcd())
+  add(CastSpan())
+  if r and r.id and not r.spell then
+    add(CdOf((C_Item and C_Item.GetItemCooldown) or (C_Container and C_Container.GetItemCooldown) or GetItemCooldown, r.id))
+  end
+  return S, D, S and (S + D - now) or 0
+end
+local function MakeCd(parent, icon) -- die dunkle Uhr auf dem Symbol
+  local ok, cd = pcall(CreateFrame, "Cooldown", nil, parent, "CooldownFrameTemplate")
+  if not (ok and cd and cd.SetCooldown) then return nil end
+  cd:SetAllPoints(icon)
+  if cd.SetDrawEdge then cd:SetDrawEdge(false) end
+  if cd.SetDrawBling then cd:SetDrawBling(false) end
+  if cd.EnableMouse then cd:EnableMouse(false) end
+  return cd
+end
+local function MakeFill(b) -- der Knopf in der Liste: dunkel, wird von links nach rechts hell
+  local h = CreateFrame("Frame", nil, b)
+  h:SetPoint("TOPLEFT", 1, -1)
+  h:SetPoint("BOTTOMRIGHT", -1, 1)
+  h:SetFrameLevel((b:GetFrameLevel() or 1) + 3)
+  h:EnableMouse(false)
+  h.tx = h:CreateTexture(nil, "OVERLAY")
+  h.tx:SetColorTexture(0, 0, 0, 0.62)
+  h.tx:SetPoint("TOPRIGHT")
+  h.tx:SetPoint("BOTTOMRIGHT")
+  h:SetScript("OnUpdate", function(self)
+    local left = (self.s or 0) + (self.d or 0) - GetTime()
+    if left <= 0 then self:Hide() return end
+    self.tx:SetWidth(math.max(1, ((b:GetWidth() or 86) - 2) * math.min(1, left / self.d)))
+  end)
+  h:Hide()
+  return h
+end
+local function PaintCd(f, r, btn)
+  local S, D
+  if r and r.id then S, D = NL.RcCd(r) end
+  if f.cd and (f.cdS ~= S or f.cdD ~= D) then
+    f.cdS, f.cdD = S, D
+    if f.cd.SetHideCountdownNumbers then f.cd:SetHideCountdownNumbers((D or 0) < 3) end
+    if S then f.cd:SetCooldown(S, D) elseif f.cd.Clear then f.cd:Clear() else f.cd:SetCooldown(0, 0) end
+  end
+  if btn and btn.fill then
+    if S and not Busy(r) then
+      btn.fill.s, btn.fill.d = S, D
+      btn.fill:Show()
+      btn.fill:GetScript("OnUpdate")(btn.fill)
+    else
+      btn.fill:Hide()
+    end
+  end
+end
+function NL.RcCdShow()
+  if not RC.w then return end
+  for _, f in ipairs(RC.rows) do if f:IsShown() then PaintCd(f, f.row, f.btn) end end
+  for _, b in ipairs(RC.icons) do if b:IsShown() then PaintCd(b, b.row) end end
+end
+local cdSoon = false
+local function CdSoon() -- (das Spiel meldet einen Cooldown mehrmals hintereinander: einmal je Bild reicht)
+  if cdSoon then return end
+  cdSoon = true
+  C_Timer.After(0, function()
+    cdSoon = false
+    if RC.w and RC.w:IsShown() then NL.RcCdShow() end
+  end)
+end
+local function Again(sec) C_Timer.After(math.max(0, sec), function() if RC.w and RC.w:IsShown() then NL.RcRefresh() end end) end
+-- Hat der Klick etwas genommen? RC.tries[Platz] = der letzte Klick darauf (angelegt vor der Aktion): left = so lange war noch gesperrt,
+-- ok = WoW fuehrt ihn aus, failed = WoW hat abgelehnt. Lief noch ein Cooldown, sperren wir die Zeile erst, wenn WoW ihn doch noch ausfuehrt
+-- (kurz vor dem Ende merkt es sich den Klick manchmal). Sonst sofort, und ohne jedes Zeichen nach gut einer halben Sekunde wieder frei.
+RC.tries = {}
+local function NewTry(r)
+  local sp = r.spell
+  for i = 1, 2 do
+    local f = (i == 1 and C_Item and C_Item.GetItemSpell) or (i == 2 and GetItemSpell) or nil
+    if f and not sp then
+      local ok, _, x = pcall(f, r.id)
+      sp = ok and tonumber(Plain(x)) or nil
+    end
+  end
+  return { s = r.s, id = r.id, spell = r.spell, food = r.food, sp = sp, n = Count(r.id), at = GetTime(), left = select(3, NL.RcCd(r)), pre = true }
+end
+local function Lock(t) -- gesperrt, bis der Buff da ist (hoechstens so lange)
+  local wait = t.food and WAIT_FOOD or WAIT
+  if t.spell then
+    wait = WAIT_CAST
+    NL.GemBusy(wait)
+  else
+    RC.busy[t.s] = GetTime() + wait
+    if RC.w and RC.w:IsShown() then NL.RcRefresh() end
+  end
+  Again(wait + 0.1)
+end
+local function Free(t)
+  if RC.tries[t.s] == t then RC.tries[t.s] = nil end
+  if t.late then return end -- (nicht gesperrt)
+  if t.spell then return NL.GemBusy(nil) end
+  RC.busy[t.s] = nil
+  if RC.w and RC.w:IsShown() then NL.RcRefresh() end
+end
+local function Took(t)
+  if t.ok or Count(t.id) < t.n or CastSpan() then return true end
+  local a, b = NL.RcGcd()
+  return a ~= nil and b > 0 and a >= t.at - 0.1
+end
+do -- deine Zauber, Items und Cooldowns: Anzeige nachfuehren, und ob der letzte Klick angekommen ist
+  local ev = CreateFrame("Frame")
+  for _, e in ipairs({ "SPELL_UPDATE_COOLDOWN", "BAG_UPDATE_COOLDOWN" }) do pcall(ev.RegisterEvent, ev, e) end
+  for _, e in ipairs({ "UNIT_SPELLCAST_SENT", "UNIT_SPELLCAST_START", "UNIT_SPELLCAST_STOP", "UNIT_SPELLCAST_SUCCEEDED", "UNIT_SPELLCAST_INTERRUPTED",
+    "UNIT_SPELLCAST_FAILED" }) do
+    if ev.RegisterUnitEvent then pcall(ev.RegisterUnitEvent, ev, e, "player") else pcall(ev.RegisterEvent, ev, e) end
+  end
+  pcall(ev.RegisterEvent, ev, "UI_ERROR_MESSAGE") -- ("Item ist noch nicht bereit" und Aehnliches)
+  ev:SetScript("OnEvent", function(_, e, unit, a, b, c)
+    if not (RC.w and RC.w:IsShown()) then return end
+    if e == "UI_ERROR_MESSAGE" then -- nur waehrend des Klicks selbst und gleich danach: dann gehoert die Meldung dazu
+      local t = RC.lastTry
+      if t and RC.tries[t.s] == t and not t.ok and GetTime() - t.at < 0.25 then
+        t.failed = true
+        if not t.pre then Free(t) end
+      end
+      return
+    end
+    if e:find("^UNIT_") then
+      if Plain(unit) ~= "player" then return end
+      local sp, t = tonumber(Plain((e == "UNIT_SPELLCAST_SENT") and c or b)), nil
+      for _, x in pairs(RC.tries) do if sp and (x.sp == sp or (not x.sp and x == RC.lastTry)) then t = x end end
+      if t then
+        if e == "UNIT_SPELLCAST_FAILED" or e == "UNIT_SPELLCAST_INTERRUPTED" then
+          t.failed = true
+          if not t.pre then Free(t) end
+        elseif e ~= "UNIT_SPELLCAST_STOP" then
+          if not t.ok then
+            t.ok = true
+            local g = 1500
+            if GetSpellBaseCooldown then local ok, _, ms = pcall(GetSpellBaseCooldown, sp); g = ok and tonumber(Plain(ms)) or 0 end
+            RC.guess = (g > 0) and { GetTime(), g / 1000 } or nil
+            if t.late then
+              t.late = nil
+              Lock(t)
+            end
+          end
+          if e == "UNIT_SPELLCAST_START" and not t.spell then -- Waffenstein, Oel: gesperrt, bis er fertig ist
+            local s, d = CastSpan()
+            if s then
+              RC.busy[t.s] = math.max(RC.busy[t.s] or 0, s + d + 0.6)
+              Again(s + d + 0.7 - GetTime())
+            end
+          elseif e == "UNIT_SPELLCAST_SUCCEEDED" then
+            RC.tries[t.s] = nil
+            if t.spell then NL.GemBusy(nil, sp) end -- (Mana Gem fertig: seine Zeile geht weg, sobald er in der Tasche ist, die anderen sind frei)
+          end
+        end
+      end
+    end
+    CdSoon()
+  end)
+end
+local function PreClick(self, button) -- vor der Aktion
+  local r = self.row
+  if button == "RightButton" or not (r and r.id) then return end
+  local t = NewTry(r)
+  RC.tries[r.s], RC.lastTry = t, t
 end
 -- nach dem Klick (beim Loslassen, die Aktion ist dann schon gelaufen): kurz sperren
 local function PostClick(self, button, down)
@@ -314,6 +642,13 @@ local function PostClick(self, button, down)
   if button == "RightButton" then return NL.RcPickMenu(self, self.row) end -- 0.56.17
   local r = self.row
   if not (r and r.id) then return end
+  local t = RC.tries[r.s]
+  if not (t and t.pre) then t = NewTry(r); RC.tries[r.s], RC.lastTry = t, t end
+  t.pre = nil
+  if t.failed then RC.tries[r.s] = nil return NL.RcCdShow() end -- 0.65.0: WoW hat gleich abgelehnt: nichts sperren
+  C_Timer.After(math.min(t.left, 3) + 0.7, function() if RC.tries[t.s] == t and not t.ok and (t.late or not Took(t)) then Free(t) end end)
+  if t.left > 0 and not t.ok then t.late = true return NL.RcCdShow() end -- zu frueh geklickt
+  if t.spell then return Lock(t) end
   local wait = r.food and WAIT_FOOD or WAIT
   RC.busy[r.s] = GetTime() + wait
   if not Combat() then
@@ -326,7 +661,7 @@ local function PostClick(self, button, down)
 end
 -- 0.56.17: Auswahl „dein Standard“ fuer einen Platz (Rechtsklick)
 function NL.RcPickMenu(anchor, r)
-  if not (r and r.s and r.prof) or Combat() or not NL.Dropdown then return end
+  if not (r and r.s and r.prof) or r.spell or Combat() or not NL.Dropdown then return end
   local name = NL.ConsSlotShort(r.s)
   local entries = { { text = T("Automatisch: das erste der Liste, das du dabei hast"), value = false, active = r.pref == nil } }
   for _, id in ipairs(NL.RcCands(r.s)) do
@@ -344,6 +679,7 @@ end
 local function Secure(b)
   b:SetAttribute("useOnKeyDown", false) -- (ausloesen beim Loslassen - wie jeder Knopf; unabhaengig von "Aktion beim Druecken")
   if b.RegisterForClicks then b:RegisterForClicks("AnyUp") end
+  b:SetScript("PreClick", PreClick) -- 0.65.0
   b:SetScript("PostClick", PostClick)
 end
 local function SavePos()
@@ -489,6 +825,7 @@ local function ListRow(i)
   b:SetScript("OnEnter", function(self) self.hover = true; self:Paint(); Tip(self) end)
   b:SetScript("OnLeave", function(self) self.hover = false; self:Paint(); GameTooltip:Hide() end)
   f.btn = b
+  f.cd, b.fill = MakeCd(f, f.icon), MakeFill(b) -- 0.65.0
   RC.rows[i] = f
   return f
 end
@@ -519,6 +856,7 @@ local function BarIcon(i)
   Secure(b)
   b:SetScript("OnEnter", Tip)
   b:SetScript("OnLeave", function() GameTooltip:Hide() end)
+  b.cd = MakeCd(b, b.icon) -- 0.65.0
   RC.icons[i] = b
   return b
 end
@@ -532,7 +870,7 @@ local function FillRow(f, r)
   f.nlb = r.req and GOLD or C.line -- 0.57.0: Pflicht mit goldenem Rahmen
   NL.SkinFrame(f)
   if r.req then f:SetBackdropBorderColor(GOLD[1], GOLD[2], GOLD[3], 1) end
-  NL.SetT(f.tag, r.req and "PFLICHT" or "optional")
+  NL.SetT(f.tag, r.req and (r.gem and "" or "PFLICHT") or "optional") -- (0.65.0: Mana Gems stehen nicht in der Pflichtliste)
   if r.req then f.tag:SetTextColor(GOLD[1], GOLD[2], GOLD[3]) else NL.SetTC(f.tag, C.faint) end
   f.tag:ClearAllPoints()
   f.tag:SetPoint("TOPRIGHT", r.id and -100 or -10, -5)
@@ -582,10 +920,13 @@ local function FillIcon(b, r)
   b:Show()
   b.lab:Show()
 end
-local function CountText(res)
+local function CountText(res, rows)
   local p = {}
   if res.miss > 0 then p[#p + 1] = (res.miss == 1) and T("1 fehlt") or T("%d fehlen", res.miss) end
   if res.low > 0 then p[#p + 1] = (res.low == 1) and T("1 läuft bald ab") or T("%d laufen bald ab", res.low) end
+  local ng = 0 -- 0.65.0
+  for _, r in ipairs(rows) do if r.gem and r.req then ng = ng + 1 end end
+  if ng > 0 then p[#p + 1] = (ng == 1) and T("1 Mana Gem fehlt") or T("%d Mana Gems fehlen", ng) end
   local from, own = NL.ConsFromText(res.prof), select(2, NL.ConsReq(res.prof))
   local src = T("Pflichtliste: Vorlage") -- (eigene Liste: wer sie eingestellt hat, wie in den Optionen)
   if own then src = from and T("Pflichtliste %s", from) or T("Pflichtliste: geändert") end
@@ -602,7 +943,7 @@ local function LayoutList(rows)
   local cc = cls and RAID_CLASS_COLORS and RAID_CLASS_COLORS[cls]
   w.who:SetText((tostring(ME):match("^(%S+)") or ME) .. "  ·  " .. NL.ConsProfName(rows.res.prof))
   if cc then w.who:SetTextColor(cc.r, cc.g, cc.b) end
-  w.sub:SetText(CountText(rows.res))
+  w.sub:SetText(CountText(rows.res, rows))
   w.timer:ClearAllPoints()
   w.timer:SetPoint("TOPRIGHT", -16, -44)
   local y, n, nh, last = -96, 0, 0, nil
@@ -615,13 +956,13 @@ local function LayoutList(rows)
     y = y - 26
   end
   for _, r in ipairs(rows) do
-    local sec = r.req and r.sec or "opt" -- 0.57.0: optionale in einem eigenen Abschnitt
+    local sec = r.req and (r.gem and "gem" or r.sec) or "opt" -- 0.57.0: optionale in einem eigenen Abschnitt (0.65.0: Mana Gems auch)
     if sec ~= last then
       last = sec
       nh = nh + 1
       local h = Head(nh)
-      local col = (sec == "miss" and RED) or (sec == "low" and ORANGE) or (sec == "opt" and OPT) or C.faint
-      local title = (sec == "miss" and "PFLICHT - FEHLT  ·  Klick = nehmen") or (sec == "low" and "PFLICHT - LÄUFT BALD AB")
+      local col = (sec == "miss" and RED) or (sec == "low" and ORANGE) or (sec == "opt" and OPT) or (sec == "gem" and GEMC) or C.faint
+      local title = (sec == "miss" and "PFLICHT - FEHLT  ·  Klick = nehmen") or (sec == "gem" and "MANA GEMS - FEHLEN  ·  Klick = herstellen") or (sec == "low" and "PFLICHT - LÄUFT BALD AB")
         or (sec == "opt" and "OPTIONAL  ·  zählt nicht, aber hilft") or (noneWhy == "bag" and "PFLICHT - NICHT IN DER TASCHE" or "PFLICHT - GEHT GERADE NICHT")
       h.fs:SetText(T(title))
       h.fs:SetTextColor(col[1], col[2], col[3])
@@ -840,6 +1181,7 @@ function NL.RcRefresh(place)
   local rows = NL.RcRows()
   RC.cur = rows
   if mode == "bar" then LayoutBar(rows) else LayoutList(rows) end
+  NL.RcCdShow() -- 0.65.0
   if place or moved then Place() end
   Timer()
   local act = 0
@@ -867,6 +1209,7 @@ local function MyName(name)
   local ok, same = pcall(UnitIsUnit or function() return false end, "player", name)
   return ok and same == true
 end
+function NL.RcIsMe(name) return MyName(name) end -- 0.65.0
 function NL.RcOpen(timeLeft, manual, initiator)
   if Combat() then
     if manual then say("Im Kampf geht das nicht - danach noch einmal.") end
@@ -936,7 +1279,199 @@ do -- Taschen, Buffs, Waffe aendern sich: neu aufbauen; Kampf beginnt: zu (kurz 
 end
 
 NL.SLASH = NL.SLASH or {}
-NL.SLASH["check"] = function() NL.RcOpen(nil, true) end
+NL.SLASH["check"] = function(rest)
+  local sub, txt = tostring(rest or ""):match("^(%S*)%s*(.-)$")
+  if sub:lower() == "text" then return NL.RcTextCmd(txt) end -- 0.65.0
+  NL.RcOpen(nil, true)
+end
 NL.SLASH["bereit"] = NL.SLASH["check"]
 NL.SLASH["essen"] = function() say(NL.ConsFoodWhy()) end -- 0.62.9: welcher Buff als Essen zaehlt
 NL.SLASH["food"] = NL.SLASH["essen"]
+
+---------------------------------------------------------------
+-- 0.65.0: Text fuer alle beim Bereitschaftscheck, z. B. "Check Mobtype": steht gross im Bild, sobald im Raid ein Bereitschaftscheck startet -
+-- bei jedem mit NexLoot, auch wenn ihm nichts fehlt. Festlegen: Offiziere (Optionen -> "Beim Bereitschaftscheck" -> "Text für alle ..." oder
+-- /nex check text ...), gilt fuer die ganze Gilde: Operation "RT,<Zeit>,<von>,<Text>" (SuEnc; aeltere Versionen ignorieren sie), der neuere
+-- Stand gewinnt. Gespeichert: NexLootDB.rct = { t = Text ("" = aus), at, by }. In fremden Raids bleibt er weg (Raidleiter und wer den Check
+-- startet sind nicht in der Gilde). Faengt keine Klicks; der Platz ist fuer jeden eigen (in der Vorschau ziehen): NexLootDB.cons.rctPos.
+---------------------------------------------------------------
+NL.RCT_MAX = 50 -- Bytes
+function NL.RcTextClean(s)
+  s = tostring(s or ""):gsub("|c%x%x%x%x%x%x%x%x", ""):gsub("|r", ""):gsub("[|\t\n\r]", " "):gsub("%s+", " ")
+  s = strtrim(s)
+  if #s > NL.RCT_MAX then s = strtrim((s:sub(1, NL.RCT_MAX):gsub("[\192-\255][\128-\191]*$", ""))) end
+  return s
+end
+function NL.RcText()
+  local r = NexLootDB and NexLootDB.rct
+  return type(r) == "table" and type(r.t) == "string" and r.t or ""
+end
+function NL.RcTextOp()
+  local r = NexLootDB and NexLootDB.rct
+  if type(r) ~= "table" or not tonumber(r.at) then return nil end
+  return format("RT,%d,%s,%s", r.at, r.by or "", NL.SuEnc(r.t or ""))
+end
+function NL.ApplyRcText(t)
+  local at, by = tonumber(t[2]), t[3]
+  if not (NexLootDB and at and at > 0) then return end
+  local txt, o = NL.RcTextClean(NL.SuDec(t[4] or "")), NexLootDB.rct
+  if type(o) == "table" then
+    local oa = tonumber(o.at) or 0
+    if oa > at or (oa == at and tostring(o.t or "") >= txt) then return end
+  end
+  NexLootDB.rct = { t = txt, at = math.floor(at), by = (by and by ~= "") and by or nil }
+  if NL.RefreshRcText then NL.RefreshRcText() end
+end
+function NL.SetRcText(s)
+  if TEST.on or not CanEditDB(ME) then say("Den Text beim Bereitschaftscheck legen Gildenmeister und Offiziere fest.") return false end
+  local txt, o = NL.RcTextClean(s), NexLootDB.rct
+  if txt ~= NL.RcText() then
+    Commit({ format("RT,%d,%s,%s", math.max(time(), (type(o) == "table" and tonumber(o.at) or 0) + 1), ME, NL.SuEnc(txt)) })
+  end
+  if txt ~= "" then say(T("Text beim Bereitschaftscheck: „%s“. Den sehen alle im Raid mit NexLoot ab 0.65.0.", txt))
+  else say("Text beim Bereitschaftscheck: aus.") end
+  return true
+end
+-- gehoert dieser Raid zur Gilde? (Raidleiter oder wer den Bereitschaftscheck startet; Gildenliste noch nicht da: ja)
+function NL.RcTextFor(initiator)
+  if not (NexLootDB and IsInRaid and IsInRaid() and IsInGuild and IsInGuild()) or TEST.on or NL.RcText() == "" then return false end
+  if not next(NL.rankOf) or MyName(initiator) then return true end
+  local lead, who = NL.GroupLeader(), Canon(initiator)
+  return (lead ~= nil and (lead == ME or NL.rankOf[lead] ~= nil)) or (who ~= nil and NL.rankOf[who] ~= nil)
+end
+local function PlaceText(f)
+  local p = (NL.ConsDB() or {}).rctPos
+  f:ClearAllPoints()
+  f:SetPoint("TOP", UIParent, "TOP", type(p) == "table" and tonumber(p.x) or 0, type(p) == "table" and tonumber(p.y) or -264) -- (zwischen den Schlachtzugwarnungen, bis etwa -252, und dem Bereitschaftscheck des Spiels in der Mitte)
+end
+local function BuildText()
+  local f = CreateFrame("Frame", "NexLootRcTextBox", UIParent, "BackdropTemplate")
+  NL.rctBox = f
+  f:SetBackdrop({ bgFile = WHITE, edgeFile = WHITE, edgeSize = 2 })
+  f:SetBackdropColor(0.03, 0.03, 0.05, 0.92)
+  f:SetBackdropBorderColor(GOLD[1], GOLD[2], GOLD[3], 1)
+  f:SetFrameStrata("HIGH")
+  f:SetClampedToScreen(true)
+  f:SetMovable(true)
+  f:EnableMouse(false)
+  f:RegisterForDrag("LeftButton")
+  f:SetScript("OnDragStart", function(self) if self.test then self:StartMoving() end end)
+  f:SetScript("OnDragStop", function(self)
+    self:StopMovingOrSizing()
+    local db, x, top, px, ptop = NL.ConsDB(), self:GetCenter(), self:GetTop(), UIParent:GetCenter(), UIParent:GetTop()
+    if db and x and top and px and ptop then db.rctPos = { x = math.floor(x - px + 0.5), y = math.floor(top - ptop + 0.5) } end
+    PlaceText(self)
+    if self.test then self.tm = 0.4 end -- (beim Verschieben nicht verschwinden)
+  end)
+  f.txt = f:CreateFontString(nil, "OVERLAY", "GameFontNormalLarge")
+  f.txt:SetPoint("CENTER", 0, 0)
+  f.txt:SetJustifyH("CENTER")
+  if f.txt.SetFont then pcall(f.txt.SetFont, f.txt, "Fonts\\FRIZQT__.TTF", 26, "OUTLINE") end
+  f.txt:SetTextColor(GOLD[1], GOLD[2], GOLD[3])
+  f.hint = f:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+  f.hint:SetPoint("TOP", f, "BOTTOM", 0, -4)
+  f:SetScript("OnUpdate", function(self, el)
+    local t = (self.tm or 0) + (el or 0)
+    self.tm = t
+    local hold = self.hold or 10
+    if t < 0.25 then self:SetAlpha(t / 0.25)
+    elseif t < hold then self:SetAlpha(1)
+    elseif t < hold + 0.6 then self:SetAlpha(1 - (t - hold) / 0.6)
+    else self:Hide() end
+  end)
+  f:SetScript("OnHide", function(self) self:EnableMouse(false); self.test = nil end)
+  f:Hide()
+  return f
+end
+-- o = { text, hold = Sekunden, test = Vorschau zum Verschieben }
+function NL.RcTextShow(o)
+  o = o or {}
+  local txt = o.text or NL.RcText()
+  if txt == "" then return false end
+  local f = NL.rctBox or BuildText()
+  f.test, f.tm, f.hold = o.test or nil, 0, o.hold or 10
+  f.txt:SetWidth(0)
+  f.txt:SetWordWrap(false)
+  f.txt:SetText(txt)
+  local w = f.txt:GetStringWidth() or 200
+  if w > 300 then w = 300; f.txt:SetWidth(w); f.txt:SetWordWrap(true) end -- (lang: mehrere Zeilen - daneben steht evtl. das Fenster mit den Cons)
+  f:SetSize(math.max(200, math.ceil(w) + 48), math.ceil(f.txt:GetStringHeight() or 26) + 28)
+  f.hint:SetText(o.test and T("Vorschau – zum Verschieben mit der Maus ziehen") or "")
+  PlaceText(f)
+  f:SetAlpha(0)
+  f:EnableMouse(o.test and true or false)
+  f:Show()
+  return true
+end
+do
+  local ev = CreateFrame("Frame")
+  for _, e in ipairs({ "READY_CHECK", "READY_CHECK_FINISHED", "PLAYER_REGEN_DISABLED" }) do pcall(ev.RegisterEvent, ev, e) end
+  ev:SetScript("OnEvent", function(_, e, a1, a2)
+    local f = NL.rctBox
+    if e == "READY_CHECK" then
+      if NL.RcTextFor(Plain(a1)) then NL.RcTextShow({ hold = math.max(8, math.min(40, tonumber(Plain(a2)) or 30)) }) end
+    elseif f and f:IsShown() and not f.test then
+      if e == "PLAYER_REGEN_DISABLED" then f.hold = math.min(f.hold, f.tm) -- der Kampf beginnt: gleich weg
+      else f.hold = math.min(f.hold, math.max(f.tm + 2, 6)) end -- Bereitschaftscheck vorbei: noch kurz stehen lassen
+    end
+  end)
+end
+-- Fenster (Offiziere): Text festlegen
+function NL.RefreshRcText()
+  local d, r = NL.rctDlg, NexLootDB and NexLootDB.rct
+  if d and d:IsShown() then
+    local txt = NL.RcText()
+    d.info:SetText((txt == "") and T("Zurzeit aus.") or T("Jetzt: „%s“ (von %s, %s)", txt, r.by or "?", date("%d.%m.%y", r.at or 0)))
+  end
+end
+function NL.ShowRcText()
+  if not CanEditDB(ME) then say("Den Text beim Bereitschaftscheck legen Gildenmeister und Offiziere fest.") return end
+  local d = NL.rctDlg
+  if not d then
+    d = Window("NexLootRcTextFrame", 420, 206, "NexLoot - Text beim Bereitschaftscheck")
+    NL.rctDlg = d
+    d:SetPoint("CENTER", 0, 60)
+    d:SetFrameStrata("FULLSCREEN_DIALOG")
+    local function Small(font, y)
+      local fs = d:CreateFontString(nil, "OVERLAY", font)
+      fs:SetPoint("TOPLEFT", 14, y)
+      fs:SetWidth(392)
+      fs:SetJustifyH("LEFT")
+      return fs
+    end
+    d.intro = Small("GameFontHighlightSmall", -42)
+    NL.SetT(d.intro, "Steht bei jedem Bereitschaftscheck groß im Bild, bei allen im Raid mit NexLoot ab 0.65.0. Leer lassen = aus.")
+    d.box = NL.EditBox(d, 392, 26, "GameFontHighlight", NL.RCT_MAX)
+    d.box:SetPoint("TOPLEFT", 14, -78)
+    d.ex = Small("GameFontDisableSmall", -110)
+    NL.SetT(d.ex, "Zum Beispiel: Check Mobtype")
+    d.info = Small("GameFontHighlightSmall", -130)
+    d.save = FlatButton(d, "Speichern", 100, 24)
+    d.save:SetPoint("BOTTOMRIGHT", -14, 12)
+    d.save.active = true
+    d.save:Paint()
+    d.save:SetScript("OnClick", function() if NL.SetRcText(d.box:GetText()) then d:Hide() end end)
+    d.prev = FlatButton(d, "Vorschau", 90, 24)
+    d.prev:SetPoint("BOTTOMLEFT", 14, 12)
+    d.prev:SetScript("OnClick", function() NL.RcTextShow({ text = NL.RcTextClean(d.box:GetText()), test = true, hold = 15 }) end)
+    d.prev:Tip("ANCHOR_TOP", function() return "Vorschau", "So sieht es aus, nur bei dir. Mit der Maus ziehen verschiebt den Kasten (jeder für sich)." end)
+    d.box:SetScript("OnEnterPressed", function() if NL.SetRcText(d.box:GetText()) then d:Hide() end end)
+    d.box:SetScript("OnEscapePressed", function(self) self:ClearFocus(); d:Hide() end)
+  end
+  d.box:SetText(NL.RcText())
+  NL.ShowNextTo(d, NL.main)
+  NL.RefreshRcText()
+  d.box:SetFocus()
+end
+function NL.RcTextCmd(txt) -- /nex check text [Text | aus | test]
+  txt = strtrim(tostring(txt or ""))
+  local a = txt:lower()
+  if a == "test" or a == "vorschau" then
+    if not NL.RcTextShow({ test = true, hold = 15 }) then say("Es ist kein Text beim Bereitschaftscheck eingestellt.") end
+  elseif txt == "" then
+    if CanEditDB(ME) then NL.ShowRcText()
+    elseif NL.RcText() ~= "" then say(T("Text beim Bereitschaftscheck: „%s“.", NL.RcText()))
+    else say("Es ist kein Text beim Bereitschaftscheck eingestellt.") end
+  elseif a == "aus" or a == "off" then NL.SetRcText("")
+  elseif NL.SetRcText(txt) then NL.RcTextShow({ test = true, hold = 6 }) end
+end

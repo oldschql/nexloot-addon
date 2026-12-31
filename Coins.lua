@@ -169,7 +169,7 @@ function NL.HasWipe(m)
   return false
 end
 function NL.AddWipe(m)
-  if not NexLootDB or NL.HasWipe(m) then return false end
+  if not NexLootDB or NL.IsHistMark(m) or NL.HasWipe(m) then return false end
   local list = NL.Wipes()
   list[#list + 1] = m
   table.sort(list, function(x, y) return x.at < y.at end)
@@ -183,6 +183,65 @@ function NL.WipeDesc(m)
   local r = (m.r == "6m" and T("älter als 6 Monate")) or (m.r == "1d" and T("letzte 24 Std. zurückgesetzt"))
     or (m.r == "s" and T("eine Session")) or T("alles")
   return format("%s (%s)", table.concat(parts, ", "), r)
+end
+---------------------------------------------------------------
+-- 0.65.0: Eintraege der Historie, die ein Offizier in der Webapp geaendert hat: I = entfernen, U = eintragen (andere Wahl = der alte weg, der
+-- neue mit einer Sekunde mehr dazu). Die Datenbank legt sie als Marker in die Liste der Wipes, die Companion-App bringt sie mit WebData.lua:
+-- from = Zeit der Vergabe, to = Item, by = Spieler, bei U dazu r = "<Art>:<Kosten>:<Session>:<Grund>". Ein Offizier traegt sie kurz nach dem
+-- Einloggen fuer alle ein (wie /nex history del). Die Marker selbst speichert und verschickt NexLoot nicht; ist es erledigt, nimmt die
+-- Datenbank sie wieder heraus.
+---------------------------------------------------------------
+function NL.IsHistMark(m) return type(m) == "table" and (m.what == "I" or m.what == "U") end
+function NL.DropHistMarks() -- (aeltere Versionen haben sie gespeichert)
+  local list = NL.Wipes()
+  for i = #list, 1, -1 do if NL.IsHistMark(list[i]) then table.remove(list, i) end end
+end
+function NL.ApplyWebHist(try)
+  local l = NL.webHist
+  if not (l and NexLootDB) then return 0 end
+  try = (try or 0) + 1
+  -- erst, wenn der Abgleich nach dem Einloggen durch ist (hoechstens 5 Minuten warten), und nicht mitten im Kampf
+  if TEST.on or pending or (InCombatLockdown and InCombatLockdown()) or (NL.EncounterOn and NL.EncounterOn())
+    or (try <= 10 and (seenRev or 0) > NexLootDB.rev) or (try <= 3 and not CanEditDB(ME)) then
+    if try < 60 then C_Timer.After(30, function() NL.ApplyWebHist(try) end) end
+    return 0
+  end
+  NL.webHist = nil
+  if not CanEditDB(ME) then return 0 end
+  local H, del, add, ops, msg, seen = NexLootDB.history, {}, {}, {}, {}, {}
+  for _, m in ipairs(l) do
+    local i = type(m.by) == "string" and NL.HistFind(0, m.from, m.by, m.to) or nil
+    if m.what == "I" and i and not seen[i] and not NL.IsCoinKey(H[i].key) then
+      seen[i] = true
+      del[#del + 1] = i
+    elseif m.what == "U" and not i and type(m.by) == "string" and m.by ~= "" and not m.by:find("[,;|]") then
+      local key, cost, sid, why = tostring(m.r or ""):match("^(%u+):(%d+):(%d*):(.*)$")
+      if key and not NL.IsCoinKey(key) then
+        add[#add + 1] = { t = m.from, name = m.by, id = m.to, key = key, op = NL.HistOp(m.from, m.by, m.to, tonumber(cost), key, tonumber(sid), why) }
+      end
+    end
+  end
+  table.sort(del, function(a, b) return a > b end) -- von hinten: aeltere Versionen richten sich nur nach der Nummer
+  local function Item(id) local _, link = GetInfo(id) return link or ("Item " .. id) end
+  for _, i in ipairs(del) do
+    local h = H[i]
+    ops[#ops + 1] = NL.HistRemOp(i)
+    for _, a in ipairs(add) do -- andere Wahl: der alte Eintrag weg, der neue (gleich danach) dazu
+      if not a.alt and h and a.name == h.name and a.id == h.id and a.t > h.t and a.t - h.t <= 600 then a.alt, h = h, nil end
+    end
+    if h then msg[#msg + 1] = T("In der Webapp entfernt, jetzt auch im Spiel: %s, %s.", Item(h.id), NL.ColorName(h.name)) end
+  end
+  for _, a in ipairs(add) do
+    ops[#ops + 1] = a.op
+    if a.alt and a.alt.key ~= a.key then
+      msg[#msg + 1] = T("In der Webapp geändert, jetzt auch im Spiel: %s, %s ist jetzt „%s“.", Item(a.id), NL.ColorName(a.name), KeyText(a.key))
+    else msg[#msg + 1] = T("In der Webapp zurückgeholt, jetzt auch wieder im Spiel: %s, %s.", Item(a.id), NL.ColorName(a.name)) end
+  end
+  if #ops == 0 then return 0 end
+  Commit(ops)
+  if #msg > 4 then msg = { T("In der Webapp geändert, jetzt auch im Spiel: %d Einträge der Historie.", #msg) } end
+  for _, x in ipairs(msg) do say(x) end
+  return #ops
 end
 -- laufende Session (eigene oder die, in der wir sind) wird nie geloescht
 function NL.SessActive(host, sid)

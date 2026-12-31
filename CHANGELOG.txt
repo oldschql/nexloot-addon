@@ -1,6 +1,21 @@
 NexLoot - Änderungen
 =====================
 
+0.65.0
+  * Neu: Offiziere können die Historie jetzt in der Webapp nachträglich ändern (Loot, Historie). Ein Klick auf BiS, Upgrade usw. ändert
+    die Wahl, das × entfernt einen Eintrag, zum Beispiel wenn ein Item doppelt drin steht. Im Spiel stimmt es dann bei allen, sobald ein
+    Offizier mit Companion-App einloggt oder /reload macht.
+  * Anwesenheit: Ein kleiner Raid (unter 15 Leute, zum Beispiel ein 10er) zählt nur noch für die, die mit waren. Wer in der anderen
+    Gruppe war oder nicht mitkam, bekommt dafür kein „nicht dabei“ mehr. Ein Raid ohne NexLoot zählt wie bisher für niemanden.
+    War jemand fest eingeplant und kam nicht, können Offiziere es von Hand eintragen (Datenbank, Spieler, Rechtsklick).
+  * Neu: ein Text für alle beim Bereitschaftscheck, zum Beispiel „Check Mobtype“. Er steht groß im Bild, bei jedem im Raid mit
+    NexLoot ab dieser Version. Offiziere legen ihn fest: Optionen, „Beim Bereitschaftscheck“, „Text für alle ...“.
+  * Neu für Magier: Beim Bereitschaftscheck steht im Fenster, welche Mana Gems dir fehlen. Ein Klick stellt sie her. Wer den
+    Bereitschaftscheck startet, sieht danach im Chat, wem noch einer fehlt (auch in der Consumables-Übersicht: „Vorrat knapp“).
+  * Fenster beim Bereitschaftscheck und /nex check: Du siehst jetzt den globalen Cooldown. Nach jedem Klick sind Symbole und Knöpfe
+    kurz dunkel, und sobald sie wieder hell sind, kannst du das Nächste nehmen. Wer zu früh klickt, muss nicht mehr 2 Sekunden extra warten.
+  * Behoben: Fehlten dir selbst Consumables, standest du im Bericht für den Raid-Chat doppelt.
+
 0.64.1
   * Sicherheit: NexLoot prüft jetzt bei jeder Nachricht genauer, wer sie geschickt hat und ob er das darf. Bitte alle aktualisieren,
     am wichtigsten ist es für alle, die Sessions leiten. Alte und neue Version laufen weiter zusammen im selben Raid.

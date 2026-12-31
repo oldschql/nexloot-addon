@@ -2503,6 +2503,15 @@ function NL.ConsEval(name)
     end
     res.cells[#res.cells + 1] = { s = s, a = a, st = state, n = nb, short = short, swap = swap or nil } -- (swap: dabei, nicht angelegt)
   end
+  for _, g in ipairs(res.bagFull and NL.GemsFor and NL.GemsFor(name) or {}) do -- 0.65.0: Magier ohne Mana Gem: knapper Vorrat
+    local n = tonumber(res.bag[g.id]) or 0
+    res.gems = res.gems or {}
+    res.gems[#res.gems + 1] = { s = NL.GemSlot(g), n = n }
+    if n == 0 then
+      res.short = res.short + 1
+      res.shorts[#res.shorts + 1] = { s = NL.GemSlot(g), n = 0, need = 1 }
+    end
+  end
   res.fs = NL.ConsFightsOf(name) -- 0.57.0: Bosskaempfe heute (statt Uptime)
   local sess = NL.ConsSession(false)
   local lastB = sess and sess.b[#sess.b]
@@ -2523,10 +2532,13 @@ function NL.ConsLowText(res)
   return table.concat(m, ", ")
 end
 function NL.ConsRaidNames()
-  local out = {}
+  local out, seen = {}, {}
   for _, u in ipairs(GroupUnits()) do
     local n = IsMe(u) and ME or UnitKey(u)
-    if n then out[#out + 1] = n end
+    if n and not seen[n] then -- (0.65.0: im Raid bist du "player" und "raidN" - der Bericht nannte dich doppelt)
+      seen[n] = true
+      out[#out + 1] = n
+    end
   end
   return out
 end
@@ -2817,11 +2829,13 @@ function NL.ConsReadyCheckSelf(timeLeft, initiator)
   local res = NL.ConsEval(ME)
   MarkLows(res)
   local swap = (res.swap or 0) > 0 and not (NL.AmmoAuto and NL.AmmoAuto()) -- 0.63.0: Boss-Munition dabei, aber nicht angelegt
-  if res.miss == 0 and res.low == 0 and not swap then return end
+  local gems = NL.GemMissText and NL.GemMissText() -- 0.65.0: Magier (ConsReady.lua)
+  if res.miss == 0 and res.low == 0 and not swap and not gems then return end
   local parts = {}
   if res.miss > 0 then parts[#parts + 1] = T("Dir fehlt: %s.", NL.ConsMissText(res)) end
   if res.low > 0 then parts[#parts + 1] = T("Läuft bald ab: %s.", NL.ConsLowText(res)) end
   if swap then parts[#parts + 1] = T("Boss-Munition nicht angelegt.") end
+  if gems then parts[#parts + 1] = T("Mana Gems fehlen: %s.", gems) end
   -- 0.56.10: ein Fenster statt des Textes in der Mitte (ein Klick nimmt das Item, ConsReady.lua); die Zeile im Chat bleibt.
   -- Im Kampf geht ein Fenster mit sicheren Knoepfen nicht auf - dann wie bisher.
   local text = table.concat(parts, " ")

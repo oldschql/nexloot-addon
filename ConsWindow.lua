@@ -130,6 +130,10 @@ local function RowTip(row)
       GameTooltip:AddDoubleLine(NL.ConsSlotName(c.s) .. (c.s.on and "" or (" " .. T("(optional)"))), tx, 0.85, 0.85, 0.9, col[1], col[2], col[3])
     end
   end
+  for _, x in ipairs(res.gems or {}) do -- 0.65.0: Magier
+    local col = TXT[x.n > 0 and "ok" or "miss"]
+    GameTooltip:AddDoubleLine(x.s.n, T(x.n > 0 and "in der Tasche" or "fehlt"), 0.85, 0.85, 0.9, col[1], col[2], col[3])
+  end
   local list = {} -- Traenke, Sprengstoff, Beschworenes in der Tasche (0.56.2: aus dem gemeldeten Vorrat, sonst aus CS)
   for id, n in pairs(res.bag or {}) do
     local k = NL.CONS[id] and NL.CONS[id].k
