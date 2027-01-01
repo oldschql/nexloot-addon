@@ -77,7 +77,7 @@ local pairs, ipairs, next, type, tostring, tonumber, select, unpack, math, strin
 
 ADDON = ...
 PREFIX = "NEXLOOT"
-VERSION = "0.65.1"
+VERSION = "0.66.0"
 ACK_GRACE = 4 -- Sekunden, die der Host nach dem Posten auf Rueckmeldungen wartet
 ME = UnitName("player") or "?" -- wird nach dem Login auf "Vorname Nachname" gesetzt
 UpdateME = nil
@@ -145,7 +145,6 @@ sel = nil
 hostNext = 0
 seenRev = 0
 lastFullSync = -1000 -- Zeitpunkt der letzten gesendeten/gesehenen Voll-Synchronisation
-pending = nil
 Refresh, RefreshDB, RefreshVote, OnAddonMsg = nil, nil, nil, nil
 -- Funktionen ab 0.12 (Sessions, Uebergaben, Skalierung) liegen in dieser Tabelle - Lua erlaubt nur 200 locals
 NL = {}
@@ -358,6 +357,9 @@ function ApplyOp(op)
     local i = NL.HistFind(tonumber(t[2]), tonumber(t[3]), t[4], tonumber(t[5])) -- 0.62.11: genau der gemeinte Eintrag
     if tonumber(t[3]) then NL.histGone[t[3] .. "," .. tostring(t[4]) .. "," .. tostring(t[5])] = true end
     if i then NL.histGone[NL.HistKey(db.history[i])] = true; table.remove(db.history, i) end
+  elseif t[1] == "X" then -- 0.66.0: Session geloescht (Marker, Coins.lua). Aeltere Versionen kennen "X" nur aus dem Abgleich (NL.SendMerge)
+    NL.TakeWipe(NL.ParseWipe(t))
+    NL.PruneWipedSessions()
   elseif t[1] == "W" and tonumber(t[2]) then
     db.lastDecay = math.max(db.lastDecay or 0, tonumber(t[2])) -- nie zurueck (sonst kaeme der Verfall ein zweites Mal)
   end
@@ -438,14 +440,15 @@ end
 -- low = true: Datenbank-Abgleich (darf warten), low = "mid": Wiederherstellung nach Disconnect
 -- ch = "GUILD": an die Gilde statt an die Gruppe (Abgleich ohne Gruppe)
 -- build (0.60.1): Funktion, die den Text beim Senden neu baut (msg ist dann nur der erste Stand)
-function Send(msg, low, ch, build)
+-- who, n (0.66.0): Teil eines Abgleichs fuer diesen Spieler aus n Nachrichten - so laesst sich der Rest wieder herausnehmen, und kurze ueberholen lange
+function Send(msg, low, ch, build, who, n)
   if type(msg) ~= "string" or #msg > 255 then return end -- 0.60: WoW nimmt hoechstens 255 Zeichen - eine laengere Nachricht nicht in die Warteschlange
   if not ch and not GroupChannel() then
     OnAddonMsg(PREFIX, msg, "LOCAL", ME) -- Solo-Test
     return
   end
   local q = (low == "mid") and midQueue or (low and lowQueue or queue)
-  q[#q + 1] = { msg = msg, tries = 0, ch = ch, build = build }
+  q[#q + 1] = { msg = msg, tries = 0, ch = ch, build = build, z = who, n = n }
   if not ticker then
     ticker = C_Timer.NewTicker(0.25, Pump)
     Pump()
@@ -692,15 +695,15 @@ end
 NL.dlog, NL.dAlt, NL.histGone = {}, {}, {}
 function NL.HistKey(h) return format("%s,%s,%s", tostring(h.t), tostring(h.name), tostring(h.id)) end
 -- Eintrag an die Stelle, an die er nach der Zeit gehoert (bei allen dieselbe Reihenfolge)
+function NL.HistLess(a, b)
+  if a.t ~= b.t then return (a.t or 0) < (b.t or 0) end
+  if a.name ~= b.name then return tostring(a.name) < tostring(b.name) end
+  return (a.id or 0) < (b.id or 0)
+end
 function NL.HistInsert(e)
   local h = NexLootDB.history
   local p = #h
-  local function Less(a, b)
-    if a.t ~= b.t then return (a.t or 0) < (b.t or 0) end
-    if a.name ~= b.name then return tostring(a.name) < tostring(b.name) end
-    return (a.id or 0) < (b.id or 0)
-  end
-  while p >= 1 and Less(e, h[p]) do p = p - 1 end
+  while p >= 1 and NL.HistLess(e, h[p]) do p = p - 1 end
   table.insert(h, p + 1, e)
 end
 function NL.HistRemOp(i)
@@ -760,19 +763,22 @@ function NL.TakeSync(p)
   if p.force or p.rev > db.rev then
     db.coins, db.history = p.coins, p.hist
     db.rev = p.rev
+    NL.zReq, NL.zIn = nil, {} -- 0.66.0: eine Antwort, die noch unterwegs ist, passt nicht mehr
     if p.decay and p.decay > 0 then db.lastDecay = math.max(db.lastDecay or 0, p.decay) end
     NL.dlog, NL.dbBase, NL.reqRev = {}, p.at or now, nil
-    if p.force then NL.ownD = {} return end
+    if p.force then NL.ownD, seenRev = {}, p.rev return end
     for _, o in ipairs(own) do for op in o.text:gmatch("[^;]+") do NL.MergeOp(op, true) end end
   elseif behind or asked then
-    local has = {}
+    local has, mine = {}, {}
     for _, x in ipairs(p.hist) do has[NL.HistKey(x)] = true end
     for i = behind and #db.history or 0, 1, -1 do -- aus der Zeit vor dem Einloggen und dort nicht mehr dabei: inzwischen geloescht
       local x = db.history[i]
       if (x.t or 0) <= NL.dbBase and not has[NL.HistKey(x)] then table.remove(db.history, i) end
     end
+    for _, x in ipairs(db.history) do mine[NL.HistKey(x)] = true end
     for _, x in ipairs(p.hist) do
-      if not NL.histGone[NL.HistKey(x)] and not NL.HistFind(0, x.t, x.name, x.id) then NL.HistInsert(x) end
+      local k = NL.HistKey(x)
+      if not NL.histGone[k] and not mine[k] then mine[k] = true; NL.HistInsert(x) end
     end
     NL.reqRev = nil
   end
@@ -857,14 +863,20 @@ function Commit(ops)
     -- noch eine Abstimmung lief. Laufen zwei Raids gleichzeitig, fehlte sie dann manchmal jemandem, der dazwischen eingeloggt hat.
     if guild then Send(msg, "mid", "GUILD") end
   end
+  if next(dBuffer) then DrainBuffer() end -- 0.66.0: war gerade eine Luecke, kommt jetzt dazu, was danach schon da war (sonst blieb es liegen)
   RefreshDB()
   Refresh()
 end
 
+-- Der ganze Stand: seit 0.66.0 nur noch fuer aeltere Versionen und nach dem Loeschen von Daten (sonst siehe NL.ZStart)
 -- ch = "GUILD" + target: gezielter Abgleich ueber die Gilde (nur target uebernimmt ihn)
 NL.syncSentTo = {} -- 0.22: gezielter Abgleich (ueber die Gilde) an wen, wann
 function FullSync(force, ch, target)
-  if target and target ~= "" then NL.syncSentTo[Canon(target)] = GetTime() else lastFullSync = GetTime() end
+  target = (target and target ~= "") and Canon(target) or nil
+  if target then
+    NL.syncSentTo[target] = GetTime()
+    Send(format("ZA\t%d\t%s", NexLootDB.rev, target), nil, ch, nil, target) -- 0.66.0: die anderen Offiziere muessen nicht auch noch
+  else lastFullSync = GetTime() end
   local db = NexLootDB
   local ops = {}
   for n, c in pairs(db.coins) do ops[#ops + 1] = format("B,%s,%d", n, c) end
@@ -883,11 +895,11 @@ function FullSync(force, ch, target)
   ops[#ops + 1] = NL.RcTextOp() -- 0.65.0: Text beim Bereitschaftscheck (nil: keiner)
   local chunks = Chunks(ops)
   NL.SendPerm(ch)
-  Send(format("SB\t%d\t%d\t%d\t%s", db.rev, force and 1 or 0, #chunks, target or ""), true, ch)
+  Send(format("SB\t%d\t%d\t%d\t%s", db.rev, force and 1 or 0, #chunks, target or ""), true, ch, nil, target, #chunks)
   for i, chunk in ipairs(chunks) do
-    Send(format("SD\t%d\t%s", i, chunk), true, ch)
+    Send(format("SD\t%d\t%s", i, chunk), true, ch, nil, target, #chunks)
   end
-  Send(format("SE\t%d", db.rev), true, ch)
+  Send(format("SE\t%d", db.rev), true, ch, nil, target, #chunks)
 end
 
 -- Aenderungen (D), die vor einem laufenden Abgleich ankommen, merken statt verwerfen
@@ -918,21 +930,542 @@ function DrainBuffer()
 end
 
 lastReq = 0
--- in der Gruppe ueber die Gruppe, sonst ueber die Gilde (z. B. direkt nach dem Einloggen)
+-- Wo fragen: in der Gilde, ausserhalb einer Gilde in der Gruppe. Haben alle Offiziere, die online sind, noch eine aeltere Version, in der Gruppe auch dort
+-- (die schicken alles, und so bekommen es alle zusammen). 0.66.0: bisher in einer Gruppe immer dort - war kein Offizier dabei, kam nichts.
+function NL.SyncChannel()
+  local guild = (IsInGuild and IsInGuild()) and "GUILD" or nil
+  if not guild or not IsInGroup() or NL.NewOfficer() then return guild end
+  for n in pairs(Roster()) do if n ~= ME and CanEditDB(n) then return nil end end
+  return guild
+end
 function RequestSync()
-  local ch
-  if not IsInGroup() then
-    if not (IsInGuild and IsInGuild()) then return end
-    ch = "GUILD"
+  local ch = NL.SyncChannel()
+  if not ch and not IsInGroup() then return end
+  if GetTime() - lastReq < 60 or NL.Syncing() then return end
+  if ch and not next(NL.rankOf) and (NL.reqWait or 0) < 5 then -- die Gildenliste ist noch nicht da: wir wuessten nicht, wer Offizier ist
+    NL.reqWait = (NL.reqWait or 0) + 1
+    C_Timer.After(3, RequestSync)
+    return
   end
-  if GetTime() - lastReq < 60 then return end
+  for _, m in ipairs(lowQueue) do if m.msg:sub(1, 4) == "REQ\t" then return end end -- (die letzte Frage ist noch nicht einmal raus)
   lastReq = GetTime()
+  local first = NL.loginRev ~= nil -- (gerade eingeloggt)
   -- 0.62.11 (siehe NL.TakeSync): die erste Anfrage nach dem Einloggen nennt den Stand vom Einloggen - auch wenn wir seitdem schon selbst
   -- etwas eingetragen haben (sonst saehe es so aus, als waeren wir auf dem neuesten Stand)
   local base, at = NexLootDB.rev, time()
   if NL.loginRev and NL.loginRev < base then base, at = NL.loginRev, NL.dbLogin or at end
   NL.loginRev = nil
+  if NL.gap and NL.gap <= base then base, at = NL.gap, NL.gapAt end -- 0.66.0
   if not NL.reqRev or time() - NL.reqAt > 900 then NL.reqRev, NL.reqAt = base, at end
-  Send("REQ\t" .. base .. "\t" .. NL.PermRev(), true, ch)
+  local z = { id = NL.ZEnc(math.random(0, 16777212)):sub(2), base = base, first = first, gap = NL.gap ~= nil } -- 0.66.0: mit Pruefsummen, was wir schon haben
+  NL.zReq = z
+  Send("REQ\t" .. base .. "\t" .. NL.PermRev(), true, ch, function() return NL.ZReqText(z) end)
+end
+
+---------------------------------------------------------------
+-- 0.66.0: Abgleich nur mit dem, was fehlt. Bisher bekam jeder, der etwas verpasst hatte, den ganzen Stand: Anfang 2027 rund 85 Nachrichten, nach
+-- einem halben Jahr waeren es ueber 700 gewesen - und WoW laesst von jedem Spieler nur eine je Sekunde durch.
+--   Jeder Eintrag (Vergabe, Beitritt, Session ...) hat eine Pruefsumme, 4 Zeichen. Nach dem Alter liegen die Eintraege in Faechern (NL.Z_AGE), je Fach
+--   zaehlt die Summe. Ist sie gleich, ist das ganze Fach gleich. Sonst fragt der Offizier nach den einzelnen Pruefsummen und schickt den Rest.
+--   Die erste Anfrage nach dem Einloggen beantwortet auch, wer dieselbe Nummer hat und trotzdem etwas anderes (NL.OnSyncReq: same): Sessions,
+--   Beitritte, Marker. Das fehlt sonst, wenn zwei gleichzeitig etwas eintragen und eine Nachricht verloren geht. An der Historie aendert das nichts.
+--     REQ  <Stand> <Stand der Rechte> <Summen>              Anfrage (aeltere Versionen ueberlesen das letzte Feld und schicken alles)
+--     SB   <Stand> 0 0 <wer>                                 "das mache ich" an die anderen Offiziere (auch aeltere verstehen es)
+--     ZQ   <Kennung> <wer> <Faecher>                         Rueckfrage: was hast du in diesen Faechern?
+--     ZK   <Kennung> <Nr> <Anzahl> <Pruefsummen>             die Antwort
+--     ZB   <Kennung> <wer> <Stand> <Anzahl ZD> <Faecher> <Operationen>     je Fach: 0 = gleich, 1 = kommt ganz, 2 = nur der Unterschied
+--     ZD   <Kennung> <Nr> <Operationen>                      der Rest davon
+--     ZA   <Stand> <wer>                                     wie SB oben, wenn <wer> eine aeltere Version hat und alles bekommt
+--   Operationen wie in FullSync, dazu kurze (Namen, Wahl und Grund stehen nur einmal da, 2 Zeichen sind ihre Nummer):
+--     N,<Wort>,<Wort>...   h,<Session>,<13 Zeichen je Vergabe>   m,<Session>,<Host>,<Teilnehmer>,<Ersatzbank>   ZX,<Pruefsummen> = gibt es nicht mehr
+---------------------------------------------------------------
+NL.Z_AGE = { 1, 2, 4, 8, 24, 48, 72, 96, 120, 144, 168 } -- Stunden: heute fein, die letzte Woche nach Tagen ...
+for d = 14, 182, 7 do NL.Z_AGE[#NL.Z_AGE + 1] = d * 24 end -- ... ein halbes Jahr nach Wochen ...
+for d = 224, 392, 42 do NL.Z_AGE[#NL.Z_AGE + 1] = d * 24 end -- ... danach je sechs Wochen, und ein Fach fuer alles Aeltere
+for i, h in ipairs(NL.Z_AGE) do if h <= 35 * 24 then NL.Z_YOUNG = i end end -- bis hierhin mit Teilnehmern und Aenderungen der Anwesenheit (fuenf Wochen)
+NL.Z_REST = #NL.Z_AGE + 2 -- Loeschmarker, Rerolls, Texte
+NL.Z_COIN, NL.Z_PERM = NL.Z_REST + 1, NL.Z_REST + 2 -- alte Coins, Rechte
+NL.SYNC_WAIT = 150 -- so lange (Sekunden) darf beim Abgleich nichts kommen, dann noch einmal fragen
+NL.syncIn, NL.zIn, NL.zOut = {}, {}, {} -- kommt gerade an (ganz / nur der Unterschied, je Absender); wir warten auf ZK von
+local ZC, ZM, ZV = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_", 16777213, {}
+for i = 1, 64 do ZV[ZC:byte(i)] = i - 1 end
+function NL.ZNum(n, k) -- Zahl mit k Zeichen
+  local s = ""
+  for _ = 1, k do
+    local d = n % 64
+    s, n = ZC:sub(d + 1, d + 1) .. s, (n - d) / 64
+  end
+  return s
+end
+function NL.ZVal(s)
+  local n = 0
+  for i = 1, #s do n = n * 64 + (ZV[s:byte(i)] or 0) end
+  return n
+end
+function NL.ZEnc(n)
+  local a, b, c, d = math.floor(n / 262144), math.floor(n / 4096) % 64, math.floor(n / 64) % 64, n % 64
+  return ZC:sub(a + 1, a + 1) .. ZC:sub(b + 1, b + 1) .. ZC:sub(c + 1, c + 1) .. ZC:sub(d + 1, d + 1)
+end
+function NL.ZHash(s)
+  local h = #s
+  for i = 1, #s do h = (h * 1009 + s:byte(i)) % ZM end
+  local q = h * h % ZM
+  return (q * q % ZM) * h % ZM -- (hoch 5: sonst gaebe „A bekommt 1, B bekommt 2“ dieselbe Summe wie umgekehrt)
+end
+NL.zH = setmetatable({}, { __mode = "k" }) -- gemerkt je Eintrag der Historie (die aendern sich nie, sie kommen nur dazu oder weg)
+function NL.ZHist(h)
+  local c = NL.zH[h]
+  if not c then
+    c = NL.ZHash(format("%s,%s,%s,%s,%s", tostring(h.t), tostring(h.name), tostring(h.id), tostring(h.key), tostring(h.s or "")))
+    NL.zH[h] = c
+  end
+  return c
+end
+-- Session: nur, was bei allen gleich sein muss (Beginn und Ende merkt sich jeder nach seiner eigenen Uhr)
+function NL.ZSess(e, young)
+  local s = format("S,%s,%s,%d,%s", tostring(e.sid), tostring(e.host), e.stop and 1 or 0, NL.CleanName(e.name or ""))
+  if young then
+    s = format("%s,%d;%s", s, (type(e.members) == "table" and next(e.members)) and 1 or 0, table.concat(NL.FixOps(e), ";"))
+  end
+  return NL.ZHash(s)
+end
+function NL.RestOps() -- (Passwort und Knoepfe nur, wenn die anderen sie auch annehmen)
+  local db, ops = NexLootDB, {}
+  for _, m in ipairs(NL.Wipes()) do ops[#ops + 1] = NL.WipeOp(m) end
+  if type(db.wpw) == "table" and db.wpw.h and NL.IsGM(db.wpw.by) then ops[#ops + 1] = NL.WipePwOp(db.wpw) end
+  local k = db.choices
+  if type(k) == "table" and tonumber(k.rev) and (NL.IsGM(k.by) or NL.Has(k.by, "R")) then ops[#ops + 1] = NL.ChoicesOp(k) end
+  for _, op in ipairs(NL.AllMoveOps()) do ops[#ops + 1] = op end
+  ops[#ops + 1] = NL.RcTextOp()
+  return ops
+end
+-- Fach zu einer Zeit; h0 = Stunde der Anfrage (die Uhren gehen verschieden, deshalb nennt der Fragende sie)
+function NL.ZFach(h0)
+  local age, n, k = NL.Z_AGE, #NL.Z_AGE, 1
+  return function(t)
+    local a = h0 - math.floor((tonumber(t) or 0) / 3600)
+    while k > 1 and a <= age[k - 1] do k = k - 1 end
+    while k <= n and a > age[k] do k = k + 1 end
+    return k
+  end
+end
+-- alle Eintraege: fn(Fach, Pruefsumme, Art, Eintrag oder Operation)
+function NL.ZEach(h0, fn)
+  local db, Fach = NexLootDB, NL.ZFach(h0)
+  for i = #db.history, 1, -1 do local h = db.history[i]; fn(Fach(h.t), NL.ZHist(h), "H", h) end
+  for _, op in ipairs(NL.AllJoinOps()) do fn(Fach(op:match(",(%d+)$")), NL.ZHash(op), "J", op) end
+  for _, e in ipairs(NL.Sessions()) do
+    if e.sid and e.host then
+      local f = Fach(e.sid)
+      fn(f, NL.ZSess(e, f <= NL.Z_YOUNG), "S", e)
+    end
+  end
+  for _, op in ipairs(NL.RestOps()) do fn(NL.Z_REST, NL.ZHash(op), "O", op) end
+  for n, c in pairs(db.coins) do local op = format("B,%s,%d", n, c); fn(NL.Z_COIN, NL.ZHash(op), "B", op) end
+end
+function NL.ZSums(h0)
+  local s = {}
+  for i = 1, NL.Z_PERM do s[i] = 0 end
+  NL.ZEach(h0, function(f, h) s[f] = (s[f] + h) % ZM end)
+  s[NL.Z_PERM] = NL.ZHash(NL.PermSig() or "")
+  for i = 1, NL.Z_PERM do s[i] = NL.ZEnc(s[i]) end
+  return s
+end
+function NL.ZReqText(z) -- (erst beim Senden gebaut)
+  z.t = time()
+  z.h0 = math.floor(z.t / 3600) + 1
+  return format("REQ\t%d\t%d\t%d%s%06d%s", z.base, NL.PermRev(), z.first and 2 or 1, z.id, z.h0, table.concat(NL.ZSums(z.h0)))
+end
+function NL.ZRead(fp)
+  if type(fp) ~= "string" or not fp:find("^[12]") or #fp ~= 10 + 4 * NL.Z_PERM then return nil end -- (1 = spaeter, 2 = gerade eingeloggt)
+  local z = { first = fp:sub(1, 1) == "2", id = fp:sub(2, 4), h0 = tonumber(fp:sub(5, 10)), sum = {} }
+  for i = 1, NL.Z_PERM do z.sum[i] = fp:sub(7 + 4 * i, 10 + 4 * i) end
+  return z.h0 and z or nil
+end
+
+function NL.VerOf(n) -- seine Version als Zahl (0.66.0 = 66000), 0 = nicht bekannt
+  local v = NL.versions[n] or (type(NexLootDB.vers) == "table" and NexLootDB.vers[n])
+  return type(v) == "table" and NL.VerNum(v.v) or 0
+end
+-- Ist ein anderer Offizier online, der nur schickt, was fehlt?
+function NL.NewOfficer()
+  for n in pairs(officers) do if n ~= ME and NL.guildOnline[n] and NL.VerOf(n) >= 66000 then return true end end
+  return false
+end
+-- Wer antwortet zuerst? Die Offiziere, die online sind, der Reihe nach (0, 1, 2 ...), bei jedem Fragenden faengt ein anderer an. So antworten nicht
+-- mehrere zugleich, und es verteilt sich. Wer nur ueber /nex rechte Offizier ist, kommt danach (nicht jeder kennt die Rechte schon), und wer noch eine
+-- aeltere Version hat, zaehlt nicht (der wuerde alles schicken).
+function NL.SyncTurn(who)
+  local l, pos = {}, 0
+  for n in pairs(officers) do
+    local v = NL.VerOf(n)
+    if n ~= ME and n ~= who and NL.guildOnline[n] and NL.BaseTrusted(n) and (v == 0 or v >= 66000) then l[#l + 1] = n end
+  end
+  local other = #l > 0 -- (gibt es ausser uns jemanden?)
+  if not NL.BaseTrusted(ME) then return math.min(#l + 2, 6) + math.random() * 2, other end
+  l[#l + 1] = ME
+  table.sort(l)
+  for i, n in ipairs(l) do if n == ME then pos = i end end
+  return math.min((pos + NL.ZHash(who)) % #l, 8), other
+end
+-- Offizier: jemand fragt nach dem Stand (REQ). rev, prev = sein Stand und der seiner Rechte, fp = seine Summen (ab 0.66.0)
+function NL.OnSyncReq(who, rev, prev, fp, ch)
+  local z = NL.ZRead(fp)
+  if rev > NexLootDB.rev and CanEditDB(who) then
+    -- Er ist weiter als wir: selbst fragen, Offiziere zuerst (dann koennen mehrere antworten). Hat er eine aeltere Version, schickt er jedem alles:
+    -- dann fragen nur die Offiziere gleich, und wir spaeter bei ihnen. Ist keiner mit der neuen Version da, bleibt es wie frueher (bis zur
+    -- naechsten Aenderung oder bis zum Raid).
+    if CanEditDB(ME) then seenRev = math.max(seenRev, rev); NL.AskSoon(1 + math.random() * 4)
+    elseif z then seenRev = math.max(seenRev, rev); NL.AskSoon(4 + math.random() * 8)
+    elseif NL.NewOfficer() then seenRev = math.max(seenRev, rev); NL.AskSoon(30 + math.random() * 45) end
+  end
+  if not CanEditDB(ME) then return end
+  if NexLootDB.rev > rev or (z and z.first and NexLootDB.rev == rev) then
+    -- Wer schon viel zu schicken hat, im Bosskampf oder in einer Abstimmung ist, laesst den anderen den Vortritt
+    local asked, turn, other = GetTime(), NL.SyncTurn((z or ch) and who or "") -- (aeltere Version in der Gruppe: eine Antwort gilt fuer alle dort)
+    local n = other and math.min(#midQueue + #lowQueue, 60) / 20 or 0
+    local busy = other and ((NL.EncounterOn and NL.EncounterOn()) or (NL.VoteOpen and NL.VoteOpen())) and 4 or 0
+    C_Timer.After((z and 0.2 or 1) + turn * (z and 0.6 or 1.5) + n + busy, function()
+      -- nur antworten, wenn seit der Anfrage kein anderer Offizier (oder wir selbst) schon gesendet hat
+      if lastFullSync < asked and (not (ch or z) or (NL.syncSentTo[who] or 0) < asked) then
+        if z then
+          z.same = NexLootDB.rev == rev
+          NL.ZStart(who, z, prev, ch)
+        elseif not (ch and NL.ZSending(who)) then FullSync(false, ch, ch and who or nil) end -- (sonst ist sein Stand noch unterwegs)
+      else NL.PermHelp(asked, prev, ch) end -- 0.64.1
+    end)
+  elseif NL.PermRev() > prev then
+    C_Timer.After((NL.BaseTrusted(ME) and 1 or 4.5) + math.random() * 3, function() NL.SendPerm(ch) end)
+  end
+end
+-- wartet der ganze Stand fuer ihn noch komplett in der Schlange?
+function NL.ZSending(who)
+  for _, m in ipairs(lowQueue) do if m.z == who and m.msg:sub(1, 3) == "SB\t" then return true end end
+  return false
+end
+function NL.ZDrop(who)
+  NL.zOut[who] = nil
+  for _, q in ipairs({ queue, midQueue, lowQueue }) do
+    for i = #q, 1, -1 do if q[i].z == who then table.remove(q, i) end end
+  end
+end
+-- Ein anderer Offizier (by, mindestens so weit wie wir) kuemmert sich um who. Haben beide zugleich angefangen, macht es einer: wer weiter ist,
+-- sonst der alphabetisch erste. Ist unsere Ansage noch nicht raus, immer der andere.
+function NL.ZYield(who, by, rev)
+  local early = false
+  for _, m in ipairs(queue) do if m.z == who then early = true end end
+  if early or rev > NexLootDB.rev or by < ME then NL.ZDrop(who) end
+end
+-- Was in den Faechern liegt, in denen er etwas anderes hat (oder nach denen wir gefragt haben): [Fach] = { len = ungefaehr so viele Zeichen,
+-- { h = Pruefsumme, k = Art, x = Eintrag }, ... }
+function NL.ZParts(z)
+  local mine, parts = NL.ZSums(z.h0), {}
+  for i = 1, NL.Z_COIN do if mine[i] ~= z.sum[i] or (z.ask and z.ask[i]) then parts[i] = { len = 0 } end end
+  NL.ZEach(z.h0, function(f, h, kind, x)
+    local p = parts[f]
+    if not p then return end
+    p.len = p.len + ((kind == "H" and (z.same and 0 or 25)) or (kind == "S" and 130) or #x + 1)
+    p[#p + 1] = { h = NL.ZEnc(h), k = kind, x = x }
+  end)
+  return parts, mine[NL.Z_PERM]
+end
+-- die Operationen dazu, Vergaben und Teilnehmer in der kurzen Form
+function NL.ZPack()
+  local words, num, ops, packs, sids = { "" }, { [""] = 0 }, {}, {}, {}
+  local function W(s)
+    if not num[s] then num[s] = #words; words[#words + 1] = s end
+    return NL.ZNum(num[s], 2)
+  end
+  local P = {}
+  function P.Add(kind, x, young)
+    if kind == "H" then
+      local dt = type(x.s) == "number" and (x.t or 0) - x.s or -1
+      if dt >= 0 and dt < 262144 and (x.cost or 0) == 0 and (x.id or -1) >= 0 and x.id < 16777216 and type(x.p) ~= "table" and #words < 4000 then
+        if not packs[x.s] then packs[x.s] = {}; sids[#sids + 1] = x.s end
+        table.insert(packs[x.s], NL.ZNum(dt, 3) .. W(x.name) .. NL.ZNum(x.id, 4) .. W(x.key) .. W(NL.CleanWhy(x.why)))
+      else
+        ops[#ops + 1] = NL.HistOp(x.t, x.name, x.id, x.cost, x.key, x.s, x.why)
+        for _, op in ipairs(type(x.p) == "table" and NL.PlayerOps(x.t, x.cost, x.p) or {}) do ops[#ops + 1] = op end
+      end
+    elseif kind == "S" then
+      ops[#ops + 1] = NL.SessionOp(x.sid, x.host, x.start, x.stop, x.name, x.at or x.start)
+      if not young then return end
+      local a, b = {}, {}
+      for _, op in ipairs(NL.MemberOps(x)) do
+        for n in (op:match("^SM,[^,]*,[^,]*,(.*)$") or ""):gmatch("[^/]+") do
+          if n:sub(1, 1) == "+" then b[#b + 1] = W(n:sub(2)) else a[#a + 1] = W(n) end
+        end
+      end
+      for i = 1, math.max(#a, #b), 45 do
+        ops[#ops + 1] = format("m,%d,%s,%s,%s", x.sid, x.host, table.concat(a, "", i, math.min(i + 44, #a)), table.concat(b, "", i, math.min(i + 44, #b)))
+      end
+      for _, op in ipairs(NL.FixOps(x)) do ops[#ops + 1] = op end
+    else ops[#ops + 1] = x end
+  end
+  function P.Done()
+    local out, cur = {}, "N"
+    for i = 2, #words do
+      if #cur + #words[i] + 1 > 230 then out[#out + 1] = cur; cur = "N" end
+      cur = cur .. "," .. words[i]
+    end
+    if cur ~= "N" then out[#out + 1] = cur end
+    for _, s in ipairs(sids) do
+      for i = 1, #packs[s], 16 do out[#out + 1] = format("h,%d,%s", s, table.concat(packs[s], "", i, math.min(i + 15, #packs[s]))) end
+    end
+    for _, op in ipairs(ops) do if #op <= 236 then out[#out + 1] = op end end
+    return out
+  end
+  return P
+end
+function NL.ZStart(who, z, prev, ch)
+  for n, o in pairs(NL.zOut) do if GetTime() - o.at > 300 then NL.zOut[n] = nil end end
+  NL.ZDrop(who) -- (er fragt neu: was noch unterwegs war, kann er nicht mehr brauchen)
+  local parts, perm = NL.ZParts(z)
+  if z.same and not next(parts) and perm == z.sum[NL.Z_PERM] then return end -- gleiche Nummer, alles gleich
+  NL.syncSentTo[who] = GetTime()
+  z.who, z.prev, z.ch, z.at = who, prev, ch, GetTime()
+  Send(format("SB\t%d\t0\t0\t%s", NexLootDB.rev, who), nil, ch, nil, who)
+  -- Rueckfrage nur, wenn sie etwas spart: bei leeren Faechern (neu installiert, Abend verpasst) und bei wenigen Eintraegen gleich alles
+  local ask, n, m = {}, 0, {}
+  for i, p in pairs(parts) do
+    if i ~= NL.Z_COIN and z.sum[i] ~= "AAAA" and p.len > 60 then ask[i] = true; n = n + p.len end
+  end
+  if n <= 300 then NL.ZSend(z) return end
+  z.ask, z.got, z.n = ask, {}, 0
+  NL.zOut[who] = z
+  for i = 1, NL.Z_COIN do m[i] = ask[i] and "2" or "0" end
+  Send(format("ZQ\t%s\t%s\t%s", z.id, who, table.concat(m)), "mid", ch, nil, who)
+end
+-- set (nach der Rueckfrage) = was er hat: [Pruefsumme] = wie oft
+function NL.ZSend(z, set)
+  local parts, perm = NL.ZParts(z)
+  local mask, gone, who, pack = {}, {}, z.who, NL.ZPack()
+  if NL.PermRev() > z.prev or (NL.PermRev() == z.prev and perm ~= z.sum[NL.Z_PERM]) then NL.SendPerm(z.ch) end
+  for i = 1, NL.Z_COIN do
+    local p, diff = parts[i], set and z.ask[i]
+    mask[i] = ((not p or z.same) and "0") or (diff and "2") or "1"
+    for _, r in ipairs(p or {}) do
+      if diff and (set[r.h] or 0) > 0 then set[r.h] = set[r.h] - 1
+      elseif not (z.same and (r.k == "H" or r.k == "B")) then pack.Add(r.k, r.x, i <= NL.Z_YOUNG) end
+    end
+  end
+  for h, n in pairs(not z.same and set or {}) do for _ = 1, n do gone[#gone + 1] = h end end -- hat nur er
+  table.sort(gone)
+  for i = 1, #gone, 50 do pack.Add("O", "ZX," .. table.concat(gone, "", i, math.min(i + 49, #gone))) end
+  -- so viel wie moeglich gleich in die erste Nachricht
+  local head = format("ZB\t%s\t%s\t%d\t", z.id, who, NexLootDB.rev)
+  local list, cur, max = {}, "", 240 - #head - #mask
+  for _, op in ipairs(pack.Done()) do
+    if #cur + #op + 1 > max then list[#list + 1] = cur; cur, max = "", 238 end
+    cur = (cur == "") and op or (cur .. ";" .. op)
+  end
+  list[#list + 1] = cur
+  Send(head .. format("%d\t%s\t%s", #list - 1, table.concat(mask), list[1]), "mid", z.ch, nil, who)
+  for i = 2, #list do Send(format("ZD\t%s\t%d\t%s", z.id, i - 1, list[i]), true, z.ch, nil, who, #list) end
+  -- kurze Antworten ueberholen lange (neu installiert, aeltere Version): vor den ersten Teil einer laengeren
+  local pos, mine = nil, {}
+  for i, m in ipairs(lowQueue) do if (m.n or 0) > #list then pos = i break end end
+  if not pos then return end
+  for i = #lowQueue, pos, -1 do if lowQueue[i].z == who then table.insert(mine, 1, table.remove(lowQueue, i)) end end
+  for i, m in ipairs(mine) do table.insert(lowQueue, pos + i - 1, m) end
+end
+
+-- Wir bekommen etwas
+function NL.Syncing() return next(NL.syncIn) ~= nil or next(NL.zIn) ~= nil end
+-- Fehlt uns etwas? Es gibt einen neueren Stand (seenRev), oder uns ist eine Aenderung entgangen (NL.gap = bis dahin ist unser Stand vollstaendig; auch
+-- wenn wir die Nummer inzwischen selbst vergeben haben)
+function NL.SyncNeed() return seenRev > NexLootDB.rev or NL.gap ~= nil end
+-- In sec Sekunden fragen, bei keiner Antwort bis zu dreimal noch einmal
+function NL.AskSoon(sec)
+  if not NL.SyncNeed() then return end
+  if NL.askRev ~= seenRev then NL.askRev, NL.askN = seenRev, 0 end
+  local now = GetTime()
+  local at = now + math.max(sec, 61 - (now - lastReq))
+  if NL.askN >= 4 or (NL.askAt and NL.askAt <= at) then return end -- (oder wir fragen ohnehin schon frueher)
+  NL.askAt = at
+  C_Timer.After(at - now, function()
+    if NL.askAt ~= at then return end
+    NL.askAt = nil
+    if not NL.SyncNeed() or NL.Syncing() then return end -- (danach sieht NL.SyncDone noch einmal nach)
+    NL.askN = (NL.askRev == seenRev and NL.askN or 0) + 1
+    NL.askRev = seenRev
+    RequestSync()
+    NL.AskSoon(75)
+  end)
+end
+-- Kommt nichts mehr (Offizier ausgeloggt, Nachricht verloren): noch einmal fragen
+function NL.SyncWatch()
+  if NL.syncW then return end
+  NL.syncW = true
+  C_Timer.After(30, function()
+    NL.syncW = nil
+    local now, fight, lost = GetTime(), NL.EncounterOn and NL.EncounterOn(), false
+    for _, l in ipairs({ NL.syncIn, NL.zIn }) do
+      for who, p in pairs(l) do
+        -- (erst angesagt und noch nichts da: nach einer Minute - diese Nachrichten warten auch in einer Abstimmung nicht)
+        if fight then p.seen = now elseif now - p.seen > (p.hist and NL.SYNC_WAIT or 60) then l[who] = nil; lost = true end
+      end
+    end
+    if NL.Syncing() then NL.SyncWatch() elseif lost then NL.AskSoon(1) end
+  end)
+end
+-- Ist sein Stand (rev) neuer als unserer? Auch, wenn uns eine Aenderung entgangen ist und die Nummer seitdem durch andere genauso hoch wurde
+function NL.SyncNewer(rev)
+  local z = NL.zReq
+  return rev > NexLootDB.rev or (z ~= nil and z.gap and rev > z.base)
+end
+function NL.ZTold(who, rev) -- SB ... 0 0 <wir>: who kuemmert sich
+  if not NL.zReq then return end
+  seenRev = math.max(seenRev, rev)
+  NL.zIn[who] = NL.zIn[who] or { seen = GetTime(), rev = rev }
+  NL.SyncWatch()
+end
+-- Operationen eines Abgleichs sammeln (SD, ZB, ZD); angewendet werden sie erst am Ende (NL.SyncDone)
+function NL.TakeOps(p, text)
+  for op in string.gmatch(text or "", "[^;]+") do
+    local t = { strsplit(",", op) }
+    if t[1] == "B" and tonumber(t[3]) then
+      p.coins[t[2]] = tonumber(t[3])
+    elseif t[1] == "H" and tonumber(t[2]) and tonumber(t[4]) and tonumber(t[5]) and t[6] then
+      p.hist[#p.hist + 1] = {
+        t = tonumber(t[2]), name = t[3], id = tonumber(t[4]), cost = tonumber(t[5]), key = t[6], s = tonumber(t[7]),
+        why = (t[8] and t[8] ~= "") and t[8] or nil, -- Grund auch beim Voll-Abgleich behalten
+      }
+    elseif t[1] == "W" and tonumber(t[2]) then
+      p.decay = tonumber(t[2])
+    elseif t[1] == "S" then
+      p.sess[#p.sess + 1] = t
+    elseif t[1] == "X" then
+      local m = NL.ParseWipe(t)
+      if m then p.wipes[#p.wipes + 1] = m end
+    elseif t[1] == "P" then
+      p.pl = p.pl or {}
+      p.pl[#p.pl + 1] = t
+    elseif t[1] == "Q" then
+      p.q = t
+    elseif t[1] == "K" then -- 0.25: Namen/Farben der Auswahl
+      p.k = t
+    elseif t[1] == "ZX" and p.drop then -- 0.66.0: die kurzen Operationen (siehe NL.ZPack)
+      for h in (t[2] or ""):gmatch("....") do p.drop[h] = (p.drop[h] or 0) + 1 end
+    elseif t[1] == "N" and p.words then
+      for i = 2, #t do p.words[#p.words + 1] = t[i] end
+    elseif t[1] == "h" and p.words then
+      local sid, s, V, W = tonumber(t[2]), t[3] or "", NL.ZVal, p.words
+      for i = 1, sid and #s - 12 or 0, 13 do
+        local name, key, why = W[V(s:sub(i + 3, i + 4)) + 1], W[V(s:sub(i + 9, i + 10)) + 1], W[V(s:sub(i + 11, i + 12)) + 1]
+        if name and key then
+          p.hist[#p.hist + 1] = { t = sid + V(s:sub(i, i + 2)), name = name, id = V(s:sub(i + 5, i + 8)), cost = 0, key = key, s = sid,
+            why = why ~= "" and why or nil }
+        end
+      end
+    elseif t[1] == "m" and p.words then
+      local l = {}
+      for k = 4, 5 do
+        for x in (t[k] or ""):gmatch("..") do
+          local n = p.words[NL.ZVal(x) + 1]
+          if n then l[#l + 1] = (k == 5 and "+" or "") .. n end
+        end
+      end
+      NL.PendingOp(p, { "SM", t[2], t[3], table.concat(l, "/") })
+    else
+      NL.PendingOp(p, t) -- 0.50: SM (wer bei einer Session dabei war)
+    end
+  end
+end
+function NL.SyncDone(p) -- alles da: uebernehmen
+  NL.TakeSync(p) -- (0.62.11)
+  for _, t in ipairs(p.pl or {}) do NL.AttachPlayers(NexLootDB.history, t) end -- Spielerlisten ergaenzen
+  if p.q then NL.ApplyWipePw(p.q) end -- Wipe-Passwort (neuer Stand gewinnt)
+  if p.k then NL.ApplyChoicesOp(p.k) end -- 0.25: Namen/Farben der Auswahl (neuer Stand gewinnt)
+  for _, m in ipairs(p.wipes) do NL.TakeWipe(m) end -- Wipe-Marker immer zusammenfuehren
+  NL.PruneWipedSessions()
+  for _, t in ipairs(p.sess) do NL.ApplySessionOp(t) end -- Sessions immer zusammenfuehren
+  NL.FinishPending(p) -- 0.50: Teilnehmer der Sessions
+  if NL.gap and p.rev > NL.gap then NL.gap = nil end
+  DrainBuffer()
+  NL.AskSoon(2 + math.random() * 3) -- (gibt es noch etwas Neueres?)
+end
+function NL.ZDone(p)
+  NL.zIn = {}
+  for i = 0, p.expect do NL.TakeOps(p, p.text[i]) end
+  local hist, own, Fach = {}, {}, NL.ZFach(p.h0)
+  for _, h in ipairs(NexLootDB.history) do
+    local f = Fach(h.t)
+    local m = p.mask:sub(f, f)
+    if m == "2" then
+      local c = NL.ZEnc(NL.ZHist(h))
+      if (p.drop[c] or 0) > 0 then p.drop[c] = p.drop[c] - 1 else hist[#hist + 1] = h; own[NL.HistKey(h)] = true end
+    elseif m ~= "1" then hist[#hist + 1] = h end
+  end
+  for _, h in ipairs(p.hist) do if not own[NL.HistKey(h)] then hist[#hist + 1] = h end end -- (kam es inzwischen schon an: nicht doppelt)
+  table.sort(hist, NL.HistLess)
+  p.hist = hist
+  if p.mask:sub(NL.Z_COIN, NL.Z_COIN) ~= "1" then p.coins = NexLootDB.coins end
+  NL.SyncDone(p)
+  Refresh()
+  RefreshVote()
+  RefreshDB()
+end
+NL.ANY_MSG = NL.ANY_MSG or {}
+NL.ANY_MSG.ZA = function(who, mine, msg)
+  local _, rev, target = strsplit("\t", msg)
+  target = Canon(target)
+  if mine or not target or target == ME or not NL.BaseTrusted(who) or (tonumber(rev) or 0) < NexLootDB.rev then return end
+  NL.syncSentTo[target] = GetTime()
+  -- (eine aeltere Version hoert nur auf den, der zuletzt angefangen hat: wer schon angefangen hat, macht zu Ende)
+  if who < ME and NL.ZSending(target) then NL.ZDrop(target) end
+end
+NL.ANY_MSG.ZQ = function(who, mine, msg, channel)
+  local _, id, target, mask = strsplit("\t", msg)
+  local z, s = NL.zReq, {}
+  if mine or Canon(target) ~= ME or not (z and z.h0 and z.id == id and mask) or not CanEditDB(who) then return end
+  NL.zIn[who] = NL.zIn[who] or { rev = 0 }
+  NL.zIn[who].seen = GetTime()
+  NL.SyncWatch()
+  if z.told then return end -- (die Antwort von eben hat er mitgehoert)
+  z.told = true
+  NL.ZEach(z.h0, function(f, h) if mask:sub(f, f) == "2" then s[#s + 1] = NL.ZEnc(h) end end)
+  local n = math.max(1, math.ceil(#s / 58))
+  for i = 1, n do
+    Send(format("ZK\t%s\t%d\t%d\t%s", id, i, n, table.concat(s, "", i * 58 - 57, math.min(i * 58, #s))), "mid", channel == "GUILD" and channel or nil)
+  end
+end
+NL.ANY_MSG.ZK = function(who, mine, msg)
+  local _, id, i, n, data = strsplit("\t", msg)
+  local z, set = NL.zOut[who], {}
+  if mine or not (z and z.id == id and tonumber(n)) or z.got[i] then return end
+  z.got[i], z.n = data or "", z.n + 1
+  if z.n < tonumber(n) then return end
+  NL.zOut[who] = nil
+  for _, s in pairs(z.got) do for h in s:gmatch("....") do set[h] = (set[h] or 0) + 1 end end
+  NL.ZSend(z, set)
+end
+NL.ANY_MSG.ZB = function(who, mine, msg)
+  local _, id, target, rev, n, mask, ops = strsplit("\t", msg)
+  local z = NL.zReq
+  rev, n = tonumber(rev), tonumber(n)
+  if mine or Canon(target) ~= ME or not (z and z.h0 and z.id == id and rev and n and n >= 0 and mask) or not CanEditDB(who) then return end
+  local p = { at = z.t, seen = GetTime(), newer = NL.SyncNewer(rev), from = who, rev = rev, coins = {}, hist = {}, sess = {}, wipes = {},
+    drop = {}, words = { "" }, text = { [0] = ops or "" }, id = id, h0 = z.h0, mask = mask, expect = n, count = 0 }
+  seenRev = math.max(seenRev, rev)
+  if n == 0 then NL.ZDone(p) return end
+  NL.zIn[who] = p
+  NL.SyncWatch()
+end
+NL.ANY_MSG.ZD = function(who, mine, msg)
+  local _, id, i, ops = strsplit("\t", msg)
+  local p = NL.zIn[who]
+  i = tonumber(i)
+  if mine or not (p and p.id == id and i) or p.text[i] then return end
+  p.text[i], p.count, p.seen = ops or "", p.count + 1, GetTime()
+  if p.count >= p.expect then NL.ZDone(p) end
+end
+-- An alle: nur ergaenzen (Loeschmarker, Sessions ...). Stand 0, damit sonst nichts uebernommen wird - das verstehen auch aeltere Versionen.
+function NL.SendMerge(ops)
+  if #ops == 0 then return end
+  local ch, chunks = (IsInGuild and IsInGuild()) and "GUILD" or nil, Chunks(ops)
+  Send(format("SB\t0\t0\t%d\t", #chunks), true, ch)
+  for i, c in ipairs(chunks) do Send(format("SD\t%d\t%s", i, c), true, ch) end
+  Send("SE\t0", true, ch)
 end
 

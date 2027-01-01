@@ -74,8 +74,15 @@ function NL.HistCount(name)
 end
 function NL.DeletePlayer(name)
   if TEST.on or not RequireOfficer() or not NexLootDB or not name then return false end
-  local had = NexLootDB.coins[name]
-  if had == nil and NL.HistCount(name) == 0 then return false end
+  local had, n = NexLootDB.coins[name], NL.HistCount(name)
+  if had == nil and n == 0 then return false end
+  if had == nil and n <= 150 then -- 0.66.0: nur die Eintraege entfernen (bisher ging danach der ganze Stand an alle)
+    local ops = {}
+    for i = #NexLootDB.history, 1, -1 do if NexLootDB.history[i].name == name then ops[#ops + 1] = NL.HistRemOp(i) end end
+    Commit(ops)
+    RefreshVote()
+    return true
+  end
   NexLootDB.coins[name] = nil
   local keep = {}
   for _, h in ipairs(NexLootDB.history) do if h.name ~= name then keep[#keep + 1] = h end end
@@ -176,6 +183,12 @@ function NL.AddWipe(m)
   while #list > 20 do table.remove(list, 1) end
   return true
 end
+-- von jemand anderem: dazu, und wenn es neu ist, ein Hinweis im Chat
+function NL.TakeWipe(m)
+  if m and NL.AddWipe(m) and m.by and m.by ~= ME and time() - m.at < 3 * 86400 then
+    say(T("%s hat Daten gelöscht: %s.", NL.ColorName(m.by), NL.WipeDesc(m)))
+  end
+end
 function NL.WipeDesc(m)
   local parts = {}
   if m.what:find("H", 1, true) then parts[#parts + 1] = T("Historie") end
@@ -201,7 +214,7 @@ function NL.ApplyWebHist(try)
   if not (l and NexLootDB) then return 0 end
   try = (try or 0) + 1
   -- erst, wenn der Abgleich nach dem Einloggen durch ist (hoechstens 5 Minuten warten), und nicht mitten im Kampf
-  if TEST.on or pending or (InCombatLockdown and InCombatLockdown()) or (NL.EncounterOn and NL.EncounterOn())
+  if TEST.on or NL.Syncing() or (InCombatLockdown and InCombatLockdown()) or (NL.EncounterOn and NL.EncounterOn())
     or (try <= 10 and (seenRev or 0) > NexLootDB.rev) or (try <= 3 and not CanEditDB(ME)) then
     if try < 60 then C_Timer.After(30, function() NL.ApplyWebHist(try) end) end
     return 0
@@ -252,7 +265,8 @@ function NL.SessWiped(start, sid, at, host)
   if host and NL.SessActive(host, sid) then return false end
   local st = (start and start > 0) and start or sid or 0
   for _, m in ipairs(NL.Wipes()) do
-    if m.what:find("S", 1, true) and st >= m.from and st <= m.to and (at or 0) <= m.at then return true end
+    local d = m.r == "s" and 5 or 0 -- 0.66.0: einzelne Session - den Beginn merkt sich jeder nach seiner eigenen Uhr, ein paar Sekunden daneben zaehlt auch
+    if m.what:find("S", 1, true) and st >= m.from - d and st <= m.to + d and (at or 0) <= m.at then return true end
   end
   return false
 end
@@ -340,24 +354,19 @@ function NL.DeleteSession(e)
   if not e or NL.SessActive(e.host, e.sid) then return false, T("Die laufende Session kann man nicht löschen - erst beenden.") end
   local db, now = NexLootDB, time()
   local st = ((tonumber(e.start) or 0) > 0) and tonumber(e.start) or tonumber(e.sid) or 0
-  local keep, nh = {}, 0
-  for _, h in ipairs(db.history) do
-    if not NL.IsCoinKey(h.key) and NL.InSession(h, e) then nh = nh + 1 else keep[#keep + 1] = h end
+  local ops = {} -- 0.66.0: nur das (bisher ging danach der ganze Stand an alle)
+  for i = #db.history, 1, -1 do -- von hinten: aeltere Versionen richten sich nur nach der Nummer
+    local h = db.history[i]
+    if not NL.IsCoinKey(h.key) and NL.InSession(h, e) then ops[#ops + 1] = NL.HistRemOp(i) end
   end
-  db.history = keep
-  local m = { at = math.max(now, (tonumber(e.at) or 0) + 1), from = st, to = st, r = "s", by = ME, what = "S" }
-  NL.AddWipe(m)
-  NL.PruneWipedSessions()
+  local m, nh = { at = math.max(now, (tonumber(e.at) or 0) + 1), from = st, to = st, r = "s", by = ME, what = "S" }, #ops
+  ops[#ops + 1] = NL.WipeOp(m)
   if NL.openSession == e then NL.openSession = nil end
   if NL.fSession == e then NL.fSession = nil end
   if NL.ended and NL.ended.retro == e then NL.ended = nil end
-  db.rev = db.rev + 1
-  NL.dlog, NL.dbBase = {}, now -- (0.62.11: nichts Aelteres mehr ergaenzen)
-  seenRev = math.max(seenRev, db.rev)
-  if IsInGuild and IsInGuild() then FullSync(true, "GUILD") else FullSync(true) end
-  Refresh()
+  Commit(ops)
+  NL.SendMerge({ NL.WipeOp(m) })
   RefreshVote()
-  RefreshDB()
   say(T("Session gelöscht: %s (dazu %d Einträge in der Historie). Wird an alle verteilt (Stand %d).", NL.SessLabel(e), nh, db.rev))
   return true
 end

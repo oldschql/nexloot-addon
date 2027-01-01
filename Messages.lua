@@ -450,12 +450,15 @@ function OnAddonMsg(prefix, msg, channel, sender)
     if mine or not NL.CanWrite(sender) then return end -- 0.26: auch Raidleitung (Zuteilen, Raid-Punkte)
     local rev = tonumber(a)
     if not rev then return end
+    seenRev = math.max(seenRev, rev)
     b = NL.OpsFrom(who, b) -- 0.64.1: nur, was der Absender darf (Rights.lua)
     if rev == NexLootDB.rev + 1 then
+      local late = NL.gap == NexLootDB.rev and NL.gapBy == who -- (genau die, die gefehlt hat - von jemand anderem kann es eine zweite mit derselben Nummer sein)
       for op in string.gmatch(b or "", "[^;]+") do ApplyOp(op) end
       NexLootDB.rev = rev
       NL.LogD(rev, b) -- 0.62.11
       DrainBuffer()
+      if late then NL.gap = next(dBuffer) and NexLootDB.rev or nil end
     elseif rev > NexLootDB.rev + 1 then
       -- Luecke: aufheben und nach dem Abgleich in der richtigen Reihenfolge anwenden
       if not dBuffer[rev] then
@@ -466,28 +469,15 @@ function OnAddonMsg(prefix, msg, channel, sender)
         NL.dAlt[rev] = NL.dAlt[rev] or {}
         if #NL.dAlt[rev] < 10 then table.insert(NL.dAlt[rev], b or "") end
       end
-      if not pending then RequestSync() end
+      if not NL.gap then NL.gap, NL.gapAt, NL.gapBy = NexLootDB.rev, time(), who end -- 0.66.0 (NL.SyncNeed)
+      if not NL.Syncing() then NL.AskSoon(math.random() * 3) end -- (fehlt es mehreren, nicht alle im selben Moment)
     else
       NL.MergeD(rev, b) -- 0.62.11: gleichzeitig eingetragen? Was fehlt, ergaenzen
     end
-    seenRev = math.max(seenRev, rev)
 
   elseif cmd == "REQ" then
-    if mine then return end
-    local theirRev = tonumber(a) or 0
-    local viaGuild = (channel == "GUILD") -- Anfrage ohne Gruppe: gezielt ueber die Gilde antworten
-    local wait = (NL.BaseTrusted(ME) and 1 or 4.5) + math.random() * 3
-    if CanEditDB(ME) and NexLootDB.rev > theirRev then
-      local asked = GetTime()
-      C_Timer.After(wait, function()
-        -- nur antworten, wenn seit der Anfrage kein anderer Offizier (oder wir selbst) schon gesendet hat
-        if lastFullSync < asked and (not viaGuild or (NL.syncSentTo[who] or 0) < asked) then
-          FullSync(false, viaGuild and "GUILD" or nil, viaGuild and who or nil)
-        else NL.PermHelp(asked, tonumber(b), viaGuild and "GUILD" or nil) end -- 0.64.1
-      end)
-    elseif CanEditDB(ME) and NL.PermRev() > (tonumber(b) or 0) then
-      C_Timer.After(wait, function() NL.SendPerm(viaGuild and "GUILD" or nil) end)
-    end
+    if not mine then NL.OnSyncReq(who, tonumber(a) or 0, tonumber(b) or 0, c, channel == "GUILD" and "GUILD" or nil) end -- (NexLoot.lua)
+    return
 
   elseif cmd == "TAKE" then -- a = bisheriger Host, b = Session-Kennung
     local old, sid = a and Canon(a), tonumber(b)
@@ -524,80 +514,52 @@ function OnAddonMsg(prefix, msg, channel, sender)
     NL.ReceivePermU(sender, tonumber(a), tonumber(b), tonumber(c), select(5, strsplit("\t", msg)))
 
   elseif cmd == "SB" or cmd == "FSB" then -- Voll-Sync Beginn (SB = neues Format mit Teil-Zaehler)
-    if not mine and not CanEditDB(sender) and NL.PermRev() == 0 and not NL.syncRetry then
+    -- (die Rechte oder die Gildenliste fehlen uns noch: gleich noch einmal)
+    if not mine and not CanEditDB(sender) and (NL.PermRev() == 0 or not next(NL.rankOf)) and not NL.syncRetry then
       NL.syncRetry = true
       C_Timer.After(8, function() lastReq = 0; RequestSync() end)
     end
     if mine or not CanEditDB(sender) then return end
-    local target = select(5, strsplit("\t", msg))
-    if (tonumber(a) or 0) >= NexLootDB.rev and NL.BaseTrusted(who) then
+    local target, rev = select(5, strsplit("\t", msg)), tonumber(a) or 0
+    target = (target and target ~= "") and Canon(target) or nil
+    local told = target and cmd == "SB" and c == "0" -- 0.66.0: nur die Ansage, wer das macht (siehe NL.ZStart)
+    if rev >= NexLootDB.rev and NL.BaseTrusted(who) then
       -- (0.22) ein gezielter Abgleich fuer jemand anderen zaehlt nur fuer den - sonst bekaeme der Naechste keinen
-      if target and target ~= "" then NL.syncSentTo[Canon(target)] = GetTime() else lastFullSync = GetTime() end
+      if target then NL.syncSentTo[target] = GetTime() else lastFullSync = GetTime() end
+      if told and target ~= ME then NL.ZYield(target, who, rev) end
     end
-    if target and target ~= "" and Canon(target) ~= ME then return end -- gezielter Abgleich fuer jemand anderen
-    pending = { at = time(), newer = (tonumber(a) or 0) > NexLootDB.rev, from = who, rev = tonumber(a) or 0, force = (b == "1"), coins = {}, hist = {}, sess = {}, wipes = {},
-      expect = (cmd == "SB") and tonumber(c) or nil, got = {}, count = 0 }
-    seenRev = math.max(seenRev, pending.rev)
+    if target and target ~= ME then return end -- gezielter Abgleich fuer jemand anderen
+    if told then NL.ZTold(who, rev) return end
+    NL.syncIn[who] = { at = time(), seen = GetTime(), newer = NL.SyncNewer(rev), from = who, rev = rev, force = (b == "1"), coins = {}, hist = {},
+      sess = {}, wipes = {}, expect = (cmd == "SB") and tonumber(c) or nil, got = {}, count = 0 }
+    seenRev = math.max(seenRev, rev)
+    NL.SyncWatch()
 
   elseif cmd == "SD" or cmd == "FSD" then
-    if mine or not pending or pending.from ~= who then return end
+    local p = NL.syncIn[who]
+    if mine or not p then return end
     if cmd == "SD" then
       local n = tonumber(a)
-      if not n or pending.got[n] then return end
-      pending.got[n] = true
-      pending.count = pending.count + 1
+      if not n or p.got[n] then return end
+      p.got[n] = true
+      p.count = p.count + 1
     end
-    for op in string.gmatch(b or "", "[^;]+") do
-      local t = { strsplit(",", op) }
-      if t[1] == "B" and tonumber(t[3]) then
-        pending.coins[t[2]] = tonumber(t[3])
-      elseif t[1] == "H" and tonumber(t[2]) and tonumber(t[4]) and tonumber(t[5]) and t[6] then
-        pending.hist[#pending.hist + 1] = {
-          t = tonumber(t[2]), name = t[3], id = tonumber(t[4]), cost = tonumber(t[5]), key = t[6], s = tonumber(t[7]),
-          why = (t[8] and t[8] ~= "") and t[8] or nil, -- Grund auch beim Voll-Abgleich behalten
-        }
-      elseif t[1] == "W" and tonumber(t[2]) then
-        pending.decay = tonumber(t[2])
-      elseif t[1] == "S" and pending.sess then
-        pending.sess[#pending.sess + 1] = t
-      elseif t[1] == "X" and pending.wipes then
-        local m = NL.ParseWipe(t)
-        if m then pending.wipes[#pending.wipes + 1] = m end
-      elseif t[1] == "P" then
-        pending.pl = pending.pl or {}
-        pending.pl[#pending.pl + 1] = t
-      elseif t[1] == "Q" then
-        pending.q = t
-      elseif t[1] == "K" then -- 0.25: Namen/Farben der Auswahl
-        pending.k = t
-      else
-        NL.PendingOp(pending, t) -- 0.50: SM (wer bei einer Session dabei war)
-      end
-    end
+    p.seen = GetTime()
+    NL.TakeOps(p, b)
+    return
 
   elseif cmd == "SE" or cmd == "FSE" then
-    if mine or not pending or pending.from ~= who then return end
-    local complete = (pending.expect == nil) or (pending.count == pending.expect)
-    if not complete then
+    local p = NL.syncIn[who]
+    if mine or not p then return end
+    NL.syncIn[who] = nil
+    if p.expect == nil or p.count == p.expect then
+      NL.SyncDone(p)
+    else
       -- Teile fehlen: nichts ueberschreiben, spaeter neu anfragen
       lastReq = 0
       C_Timer.After(5, RequestSync)
-    else
-      NL.TakeSync(pending) -- (0.62.11: NexLoot.lua)
-      for _, t in ipairs(pending.pl or {}) do NL.AttachPlayers(NexLootDB.history, t) end -- Spielerlisten ergaenzen
-      if pending.q then NL.ApplyWipePw(pending.q) end -- Wipe-Passwort (neuer Stand gewinnt)
-      if pending.k then NL.ApplyChoicesOp(pending.k) end -- 0.25: Namen/Farben der Auswahl (neuer Stand gewinnt)
-      for _, m in ipairs(pending.wipes or {}) do -- Wipe-Marker immer zusammenfuehren (neu: Hinweis im Chat)
-        if NL.AddWipe(m) and m.by and m.by ~= ME and time() - m.at < 3 * 86400 then
-          say(T("%s hat Daten gelöscht: %s.", NL.ColorName(m.by), NL.WipeDesc(m)))
-        end
-      end
-      NL.PruneWipedSessions()
-      for _, t in ipairs(pending.sess or {}) do NL.ApplySessionOp(t) end -- Sessions immer zusammenfuehren
-      NL.FinishPending(pending) -- 0.50: Teilnehmer der Sessions
+      DrainBuffer()
     end
-    pending = nil
-    DrainBuffer()
   end
 
   NL.SaveSession()

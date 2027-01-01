@@ -1,6 +1,19 @@
 NexLoot - Änderungen
 =====================
 
+0.66.0
+  * Der Abgleich schickt jetzt nur noch, was fehlt. Bisher bekam jeder, der etwas verpasst hatte, die ganze Historie, und weil WoW nur eine
+    Nachricht pro Sekunde durchlässt, dauerte das mit jeder Woche länger. Jetzt sind es meist ein paar Sekunden, auch kurz vor dem Raid,
+    wenn viele zugleich einloggen. Alte und neue Version laufen weiter zusammen, am meisten bringt es, wenn zuerst die Offiziere
+    aktualisieren.
+  * Loggt ein Offizier mit einem neueren Stand ein, holen sich die anderen von selbst, was ihnen fehlt. Bricht das ab, zum Beispiel weil
+    er wieder ausloggt, fragt NexLoot noch einmal nach.
+  * Wer in einer Gruppe ohne Offizier unterwegs ist, bekommt jetzt auch dort, was ihm fehlt. Bisher erst danach.
+  * Löscht ein Offizier eine Session oder einen Spieler, ist das bei den anderen sofort weg. Bisher blieb eine gelöschte Session bei
+    manchen stehen, wenn ihre Uhr ein paar Sekunden anders ging.
+  * Zwei Raids gleichzeitig: Fehlt jemandem danach die Session der anderen Gruppe, bekommt er sie beim nächsten Einloggen. Und geht eine
+    Änderung verloren, während man gerade selbst etwas einträgt, wird sie jetzt nachgeholt.
+
 0.65.1
   * Behoben: Laufen zwei Raids der Gilde gleichzeitig, konnte ein vergebenes Item bei manchen in der Historie fehlen oder ein zurückgenommenes
     stehen bleiben, zum Beispiel wenn beim Host kurz die Verbindung weg war. Jetzt gehen die letzten Vergaben mit der nächsten noch einmal

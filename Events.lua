@@ -221,10 +221,16 @@ ev:SetScript("OnEvent", function(_, event, ...)
     NL.ShowMinimapButton(NL.MinimapShown()) -- 0.23
     if NL.webApplied then
       say(T("Neuer Stand aus der Webapp übernommen (Stand %d) - wird an alle verteilt.", NL.webApplied))
-      C_Timer.After(12, function() -- an die Gilde (bzw. Gruppe) weitergeben; nimmt nur, wer einen aelteren Stand hat
-        if CanEditDB(ME) then FullSync(false, (IsInGuild and IsInGuild()) and "GUILD" or nil) end
-      end)
     end
+    -- 0.66.0: Wer einen aelteren Stand hat, sieht das an unserer Anfrage nach dem Einloggen und holt sich, was fehlt (NL.OnSyncReq). Bisher ging hier
+    -- der ganze Stand an die Gilde, bei jedem Offizier. Nur, was keine Nummer hat (geloeschte und nachgetragene Sessions), schicken wir herum.
+    C_Timer.After(12, function()
+      local ops = NL.webNew or {}
+      NL.webNew = nil
+      if CanEditDB(ME) then NL.SendMerge(ops) end
+      if NL.webPerm and NL.Has(ME, "R") then NL.SendPerm((IsInGuild and IsInGuild()) and "GUILD" or nil) end
+      NL.webPerm = nil
+    end)
     if NL.webSkipped then
       say("|cffffd100Webapp-Stand nicht übernommen:|r Du hast seit dem letzten Abgleich im Spiel etwas geändert. "
         .. "Die Companion-App gleicht das beim nächsten Speichern ab (Ausloggen oder /reload).")

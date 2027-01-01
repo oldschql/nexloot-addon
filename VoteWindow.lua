@@ -331,14 +331,6 @@ function NL.OwnNote(it)
   if it and it.autoNote and n == it.autoNote then return "" end
   return n
 end
-function NL.MergeExtra(cur, it, override) -- 0.23: Notizen / getragene Items aus einem Snapshot uebernehmen
-  for _, k in ipairs({ "equip", "notes" }) do
-    for n, v in pairs(it[k] or {}) do
-      cur[k] = cur[k] or {}
-      if override or cur[k][n] == nil then cur[k][n] = v end
-    end
-  end
-end
 function NL.SetExtra(it, who, equip, note)
   it.equip, it.notes = it.equip or {}, it.notes or {}
   it.equip[who] = (type(equip) == "string" and equip:match("^%d[%d/]*$")) and equip or nil

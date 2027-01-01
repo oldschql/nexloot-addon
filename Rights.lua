@@ -174,7 +174,10 @@ function NL.PermSig()
   if type(p) ~= "table" then return nil end
   local o, u = {}, {}
   for i = 1, 9 do o[i] = NL.CanonFlags(type(p.r) == "table" and p.r[i]) end
-  for n, f in pairs(type(p.u) == "table" and p.u or {}) do u[#u + 1] = n .. "=" .. NL.CanonFlags(f) end
+  for n, f in pairs(type(p.u) == "table" and p.u or {}) do
+    f = NL.CanonFlags(f)
+    if f ~= "" then u[#u + 1] = n .. "=" .. f end -- (0.66.0: wer keine hat, steht bei den anderen nicht)
+  end
   table.sort(u)
   return table.concat(o, ",") .. ";" .. table.concat(u, ";")
 end
@@ -757,7 +760,8 @@ function NL.ApplyWebData()
     NL.webApplied = NexLootDB.rev
   end
   -- 0.25: Namen/Farben der Auswahl aus der Webapp (neuerer Stand)
-  local ch = w.choices
+  local ch, new = w.choices, {}
+  NL.webNew = new -- 0.66.0: was davon fuer uns neu ist (geht nach dem Einloggen an alle, Events.lua)
   if type(ch) == "table" and tonumber(ch.rev) and tonumber(ch.rev) > NL.ChoicesRev() then
     local l, cc = {}, {}
     for k, v in pairs(type(ch.l) == "table" and ch.l or {}) do
@@ -765,16 +769,22 @@ function NL.ApplyWebData()
     end
     for k, v in pairs(type(ch.c) == "table" and ch.c or {}) do if RESP_BY_KEY[k] and NL.HexRGB(v) then cc[k] = v:lower() end end
     NexLootDB.choices = { rev = tonumber(ch.rev), at = tonumber(ch.at) or 0, by = type(ch.by) == "string" and ch.by or "?", l = l, c = cc }
+    new[#new + 1] = NL.ChoicesOp(NexLootDB.choices)
   end
   NL.webHist = nil
   for _, m in ipairs(NL.ReadWipes(w.wipes)) do
-    if NL.IsHistMark(m) then NL.webHist = NL.webHist or {}; NL.webHist[#NL.webHist + 1] = m else NL.AddWipe(m) end -- 0.65.0 (Coins.lua)
+    if NL.IsHistMark(m) then NL.webHist = NL.webHist or {}; NL.webHist[#NL.webHist + 1] = m -- 0.65.0 (Coins.lua)
+    elseif NL.AddWipe(m) then new[#new + 1] = NL.WipeOp(m) end
   end
   NL.PruneWipedSessions()
   for _, e in ipairs(type(w.sessions) == "table" and w.sessions or {}) do
     if type(e) == "table" and tonumber(e.sid) and e.host then
+      local x = NL.FindSession(e.host, tonumber(e.sid))
+      local was = x and NL.ZSess(x, true)
       NL.ApplySessionOp({ "S", tostring(e.sid), e.host, tostring(e.start or 0), tostring(e.stop or 0), e.name or "",
         tostring(e.at or 0) })
+      x = NL.FindSession(e.host, tonumber(e.sid))
+      if x and NL.ZSess(x, true) ~= was then new[#new + 1] = NL.SessionOp(x.sid, x.host, x.start, x.stop, x.name, x.at) end
     end
   end
   local p = w.perm
@@ -787,6 +797,7 @@ function NL.ApplyWebData()
       if k and c ~= "" then u[k] = c end
     end
     NexLootDB.perm = { rev = tonumber(p.rev), by = p.by, at = tonumber(p.at) or 0, r = r, v = tonumber(p.v), u = next(u) and u or nil }
+    NL.webPerm = true -- 0.66.0: auch die gehen nach dem Einloggen an alle
   end
 end
 
