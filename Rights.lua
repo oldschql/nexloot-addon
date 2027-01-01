@@ -102,7 +102,7 @@ end
 -- Wipe-Passwort und die Namen der Knoepfe im Namen des Gildenmeisters. Jetzt: Passwort (Q), Knoepfe (K), Anwesenheit (AF) und Reroll (MV)
 -- nur vom Urheber selbst (ob der Passwort und Knoepfe aendern darf, pruefen ApplyWipePw und ApplyChoicesOp); ohne "Verwaltung" nur, was
 -- beim Leiten und Zuteilen anfaellt.
-NL.F_OPS = { H = true, R = true, B = true, P = true, S = true, SM = true }
+NL.F_OPS = { H = true, HX = true, R = true, RX = true, B = true, P = true, S = true, SM = true }
 function NL.OpsFrom(who, text)
   local edit, out, cut = CanEditDB(who), {}, false
   for op in string.gmatch(text or "", "[^;]+") do

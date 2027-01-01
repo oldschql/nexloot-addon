@@ -1,6 +1,12 @@
 NexLoot - Änderungen
 =====================
 
+0.65.1
+  * Behoben: Laufen zwei Raids der Gilde gleichzeitig, konnte ein vergebenes Item bei manchen in der Historie fehlen oder ein zurückgenommenes
+    stehen bleiben, zum Beispiel wenn beim Host kurz die Verbindung weg war. Jetzt gehen die letzten Vergaben mit der nächsten noch einmal
+    mit, und wem etwas fehlt, der bekommt es so. Am besten aktualisieren alle, am wichtigsten ist es für alle, die Sessions leiten.
+  * Loot, den ein Offizier in der Webapp nachträgt, heißt im Chat jetzt auch „nachgetragen“.
+
 0.65.0
   * Neu: Offiziere können die Historie jetzt in der Webapp nachträglich ändern (Loot, Historie). Ein Klick auf BiS, Upgrade usw. ändert
     die Wahl, das × entfernt einen Eintrag, zum Beispiel wenn ein Item doppelt drin steht. Im Spiel stimmt es dann bei allen, sobald ein

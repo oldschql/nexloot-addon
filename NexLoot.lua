@@ -77,7 +77,7 @@ local pairs, ipairs, next, type, tostring, tonumber, select, unpack, math, strin
 
 ADDON = ...
 PREFIX = "NEXLOOT"
-VERSION = "0.65.0"
+VERSION = "0.65.1"
 ACK_GRACE = 4 -- Sekunden, die der Host nach dem Posten auf Rueckmeldungen wartet
 ME = UnitName("player") or "?" -- wird nach dem Login auf "Vorname Nachname" gesetzt
 UpdateME = nil
@@ -330,6 +330,12 @@ function ApplyOp(op)
     -- 0.65.0: ein alter Eintrag (in der Webapp geaendert) kommt an die Stelle, an die er nach der Zeit gehoert - eine neue Vergabe immer ans Ende
     local v, at = db.history[#db.history - 1], tonumber(t[2])
     if v and time() - at > 600 and (v.t or 0) - at > 600 then NL.HistInsert(table.remove(db.history)) end
+  elseif t[1] == "HX" then -- 0.65.1: eine der letzten Vergaben noch einmal (NL.WithLast)
+    NL.HistMissing(t)
+  elseif t[1] == "RX" and tonumber(t[2]) and t[4] then -- 0.65.1: zurueckgenommene Vergabe noch einmal: RX,<Zeit>,<Name>,<Item>
+    local key = t[2] .. "," .. t[3] .. "," .. t[4]
+    local i = math.abs(time() - tonumber(t[2])) < 12 * 3600 and NL.HistKeyFind(key)
+    if i then NL.histGone[key] = true; table.remove(db.history, i) end
   elseif t[1] == "Q" then -- 0.23: Wipe-Passwort (nur vom Gildenmeister): Q,<Stand>,<Pruefsumme>,<Name>,<Zeit>
     NL.ApplyWipePw(t)
   elseif t[1] == "K" then -- 0.25: Namen und Farben der Auswahl (aeltere Versionen ignorieren "K")
@@ -772,6 +778,61 @@ function NL.TakeSync(p)
   end
 end
 
+-- 0.65.1: Mit jeder Vergabe gehen die letzten der Session noch einmal mit, soweit Platz ist, am Ende der Session die letzten sechs (HX: eintragen, wenn
+-- sie fehlen). Davor, was wir zuletzt zurueckgenommen haben (RX: entfernen, wenn es noch da ist).
+-- Ging eine Nachricht verloren (Verbindung weg, Ladebildschirm) und hat gleichzeitig der andere Raid etwas vergeben, fehlte der Eintrag sonst
+-- fuer immer: beide hatten danach dieselbe Stand-Nummer, und niemand fragte mehr nach.
+NL.ownR = {}
+function NL.WithLast(chunks, ops)
+  local sid, has, n, fin, now = nil, {}, #chunks, false, time()
+  for _, op in ipairs(ops) do
+    local t = { strsplit(",", op) }
+    if t[1] == "H" then sid = tonumber(t[7]) or sid; has[t[2] .. "," .. tostring(t[3]) .. "," .. tostring(t[4])] = true
+    elseif t[1] == "S" then sid, fin = tonumber(t[2]) or sid, true
+    elseif t[1] == "R" and tonumber(t[3]) and t[5] then
+      local key = t[3] .. "," .. t[4] .. "," .. t[5]
+      has[key] = true
+      table.insert(NL.ownR, { key = key, at = now })
+      if #NL.ownR > 10 then table.remove(NL.ownR, 1) end
+    end
+  end
+  if not sid or n == 0 then return chunks end
+  local function Add(op) -- false: kein Platz mehr
+    if #chunks[n] + #op + 1 <= 240 then chunks[n] = chunks[n] .. ";" .. op
+    elseif fin then n = n + 1; chunks[n] = op
+    else return false end
+    return true
+  end
+  local h, k, r = NexLootDB.history, 0, 0
+  for i = #NL.ownR, 1, -1 do
+    local x = NL.ownR[i]
+    if r >= (fin and 4 or 2) or now - x.at > 6 * 3600 then break end
+    if not has[x.key] and not NL.HistKeyFind(x.key) then
+      if not Add("RX," .. x.key) then return chunks end
+      r = r + 1
+    end
+  end
+  for i = #h, 1, -1 do
+    local x = h[i]
+    if k >= (fin and 6 or 3) or now - (x.t or 0) > 6 * 3600 then break end
+    if x.s == sid and not has[NL.HistKey(x)] then
+      if not Add("HX" .. NL.HistOp(x.t, x.name, x.id, x.cost, x.key, x.s, x.why):sub(2)) then break end
+      k = k + 1
+    end
+  end
+  return chunks
+end
+function NL.HistKeyFind(key)
+  local t, name, id = strsplit(",", key)
+  return NL.HistFind(0, tonumber(t), name, tonumber(id))
+end
+function NL.HistMissing(t) -- HX,... (wie H): nur eintragen, wenn es fehlt und nicht geloescht wurde
+  local at, name, id, cost = tonumber(t[2]), t[3], tonumber(t[4]), tonumber(t[5])
+  if not (at and name and name ~= "" and id and cost and t[6]) or math.abs(time() - at) > 12 * 3600 then return end
+  if NL.histGone[t[2] .. "," .. name .. "," .. t[4]] or NL.HistFind(0, at, name, id) then return end
+  NL.HistInsert({ t = at, name = name, id = id, cost = cost, key = t[6], s = tonumber(t[7]), why = (t[8] and t[8] ~= "") and t[8] or nil })
+end
+
 function Commit(ops)
   if TEST.on then -- Testmodus: nur Test-Coins aendern, nichts speichern oder senden
     for _, op in ipairs(ops) do
@@ -784,7 +845,7 @@ function Commit(ops)
   end
   for _, op in ipairs(ops) do ApplyOp(op) end
   local guild = IsInGuild and IsInGuild()
-  for _, chunk in ipairs(Chunks(ops)) do
+  for _, chunk in ipairs(NL.WithLast(Chunks(ops), ops)) do
     NexLootDB.rev = NexLootDB.rev + 1
     seenRev = math.max(seenRev, NexLootDB.rev)
     NL.LogD(NexLootDB.rev, chunk) -- 0.62.11
@@ -792,7 +853,9 @@ function Commit(ops)
     if #NL.ownD > 60 then table.remove(NL.ownD, 1) end
     local msg = format("D\t%d\t%s", NexLootDB.rev, chunk)
     if GroupChannel() or not guild then Send(msg) end -- an die Gruppe (allein: nur lokal)
-    if guild then Send(msg, true, "GUILD") end        -- und an die ganze Gilde, damit alle Online-Spieler aktuell bleiben
+    -- und an die ganze Gilde, damit alle Online-Spieler aktuell bleiben. 0.65.1: mittlere Warteschlange - in der hinteren wartete die Vergabe, solange
+    -- noch eine Abstimmung lief. Laufen zwei Raids gleichzeitig, fehlte sie dann manchmal jemandem, der dazwischen eingeloggt hat.
+    if guild then Send(msg, "mid", "GUILD") end
   end
   RefreshDB()
   Refresh()
@@ -830,8 +893,17 @@ end
 -- Aenderungen (D), die vor einem laufenden Abgleich ankommen, merken statt verwerfen
 dBuffer, dBufferCount = {}, 0
 function DrainBuffer()
-  for r in pairs(dBuffer) do
-    if r <= NexLootDB.rev then dBuffer[r] = nil; dBufferCount = dBufferCount - 1 end
+  -- 0.65.1: was waehrend des Abgleichs ankam und laut Nummer schon drin sein muesste, nicht wegwerfen, sondern ergaenzen, was fehlt: Der
+  -- Absender des Abgleichs hat vielleicht selbst etwas verpasst
+  local old = {}
+  for r in pairs(dBuffer) do if r <= NexLootDB.rev then old[#old + 1] = r end end
+  table.sort(old)
+  for _, r in ipairs(old) do
+    local l = NL.dAlt[r] or {}
+    table.insert(l, 1, dBuffer[r])
+    dBuffer[r], NL.dAlt[r] = nil, nil
+    dBufferCount = dBufferCount - 1
+    for _, x in ipairs(l) do NL.MergeD(r, x) end
   end
   while dBuffer[NexLootDB.rev + 1] do
     local r = NexLootDB.rev + 1

@@ -217,7 +217,7 @@ function NL.ApplyWebHist(try)
     elseif m.what == "U" and not i and type(m.by) == "string" and m.by ~= "" and not m.by:find("[,;|]") then
       local key, cost, sid, why = tostring(m.r or ""):match("^(%u+):(%d+):(%d*):(.*)$")
       if key and not NL.IsCoinKey(key) then
-        add[#add + 1] = { t = m.from, name = m.by, id = m.to, key = key, op = NL.HistOp(m.from, m.by, m.to, tonumber(cost), key, tonumber(sid), why) }
+        add[#add + 1] = { t = m.from, name = m.by, id = m.to, key = key, neu = why == "nachgetragen", op = NL.HistOp(m.from, m.by, m.to, tonumber(cost), key, tonumber(sid), why) }
       end
     end
   end
@@ -235,6 +235,7 @@ function NL.ApplyWebHist(try)
     ops[#ops + 1] = a.op
     if a.alt and a.alt.key ~= a.key then
       msg[#msg + 1] = T("In der Webapp geändert, jetzt auch im Spiel: %s, %s ist jetzt „%s“.", Item(a.id), NL.ColorName(a.name), KeyText(a.key))
+    elseif a.neu then msg[#msg + 1] = T("In der Webapp nachgetragen, jetzt auch im Spiel: %s, %s.", Item(a.id), NL.ColorName(a.name)) -- 0.65.1
     else msg[#msg + 1] = T("In der Webapp zurückgeholt, jetzt auch wieder im Spiel: %s, %s.", Item(a.id), NL.ColorName(a.name)) end
   end
   if #ops == 0 then return 0 end

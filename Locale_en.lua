@@ -1882,6 +1882,7 @@ end)()
   L["In der Webapp geändert, jetzt auch im Spiel: %s, %s ist jetzt „%s“."] = "Changed in the web app, now also in the game: %s, %s is now “%s”."
   L["In der Webapp geändert, jetzt auch im Spiel: %d Einträge der Historie."] = "Changed in the web app, now also in the game: %d history entries."
   L["In der Webapp zurückgeholt, jetzt auch wieder im Spiel: %s, %s."] = "Restored in the web app, now back in the game: %s, %s."
+  L["In der Webapp nachgetragen, jetzt auch im Spiel: %s, %s."] = "Added in the web app, now also in the game: %s, %s."
   L["davon %d im 10er"] = "of which %d in a 10-man"
   L["(10er)"] = "(10-man)"
   L["nicht dabei (10er, zählt nicht)"] = "absent (10-man, not counted)"
